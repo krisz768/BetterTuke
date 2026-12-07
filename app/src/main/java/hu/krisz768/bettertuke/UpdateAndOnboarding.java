@@ -92,6 +92,20 @@ public class UpdateAndOnboarding extends AppCompatActivity {
             mainIntent.putExtra("ShortcutId", b.getString("ShortcutId"));
         }
 
+        // A place shared to the app (see SplashActivity)
+        String Link = getIntent().getStringExtra("LocationLink");
+        if (Link != null) {
+            mainIntent.putExtra("LocationLink", Link);
+            mainIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        }
+
+        // A link of the website (see SplashActivity)
+        String AppLink = getIntent().getStringExtra("AppLink");
+        if (AppLink != null) {
+            mainIntent.putExtra("AppLink", AppLink);
+            mainIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        }
+
         startActivity(mainIntent);
     }
 }

@@ -6,18 +6,35 @@
     android:orientation="vertical"
     tools:context=".ActiveBusFragment.BusTypeListFragment">
 
-    <TextView
-        android:id="@+id/BusTypeListTitle"
+    <!-- Title with the share button. The button is taller than one line of the title: the
+         margins are smaller by the difference, so the title stays where it was. -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginStart="24dp"
-        android:layout_marginTop="28dp"
-        android:layout_marginEnd="24dp"
-        android:layout_marginBottom="12dp"
-        android:ellipsize="end"
-        android:maxLines="2"
-        android:text="@string/ActiveBuses"
-        android:textAppearance="@style/TextAppearance.BetterTuke.ScreenTitle" />
+        android:layout_marginTop="22dp"
+        android:layout_marginBottom="6dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="24dp"
+        android:paddingEnd="16dp">
+
+        <TextView
+            android:id="@+id/BusTypeListTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:text="@string/ActiveBuses"
+            android:textAppearance="@style/TextAppearance.BetterTuke.ScreenTitle" />
+
+        <ImageView
+            android:id="@+id/BusTypeListShareButton"
+            style="@style/Widget.BetterTuke.HeaderAction"
+            android:layout_marginStart="12dp"
+            android:contentDescription="@string/Share"
+            android:src="@drawable/ic_share" />
+    </LinearLayout>
 
     <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
         android:id="@+id/swiperefreshBusType"

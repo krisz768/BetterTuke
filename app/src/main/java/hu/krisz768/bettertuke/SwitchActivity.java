@@ -10,9 +10,12 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.fragment.app.Fragment;
 
 import com.google.android.material.appbar.MaterialToolbar;
 
+import hu.krisz768.bettertuke.Database.BusPlaces;
+import hu.krisz768.bettertuke.Database.BusStops;
 import hu.krisz768.bettertuke.SwitchFragment.Switchfragment;
 
 public class SwitchActivity extends AppCompatActivity {
@@ -47,6 +50,13 @@ public class SwitchActivity extends AppCompatActivity {
 
         MaterialToolbar materialToolbar = findViewById(R.id.topAppBar);
         materialToolbar.setNavigationOnClickListener(v -> finish());
+        materialToolbar.setOnMenuItemClickListener(item -> {
+            if (item.getItemId() == R.id.SwitchShareButton) {
+                Share();
+                return true;
+            }
+            return false;
+        });
 
         InitFragment();
     }
@@ -63,6 +73,25 @@ public class SwitchActivity extends AppCompatActivity {
         getSupportFragmentManager().beginTransaction()
                 .replace(R.id.SwitchFragmentContainer, Sf)
                 .commit();
+    }
+
+    // The link of the screen with the platform chosen now, the title with the name of the stop
+    private void Share() {
+        String Current = CurrentStopID;
+        Fragment F = getSupportFragmentManager().findFragmentById(R.id.SwitchFragmentContainer);
+        if (F instanceof Switchfragment && ((Switchfragment) F).GetCurrentStopId() != null) {
+            Current = ((Switchfragment) F).GetCurrentStopId();
+        }
+
+        String Title = getString(R.string.SwitchBusActivityTitle);
+        BusStops Stop = StopID != null ? MainActivity.GetBusStops(this).get(StopID) : null;
+        BusPlaces Place = Stop != null ? MainActivity.GetBusPlaces(this).get(Stop.getPlace()) : null;
+        if (Place != null) {
+            Title = Title + " " + Place.getName().trim();
+        } else {
+            Title = Title.replaceAll(":\\s*$", "");
+        }
+        ShareLinks.Share(this, Title, ShareLinks.Switch(TripID, StopID, Current, Date));
     }
 
     public void TrackBus(String Id, String Date, String StopId, String CurrentStopId) {

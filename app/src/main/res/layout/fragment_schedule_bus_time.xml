@@ -47,6 +47,16 @@
             android:contentDescription="@string/FavoriteButton"
             android:padding="9dp"
             android:src="@drawable/bus" />
+
+        <ImageView
+            android:id="@+id/BusLineTimeShareIcon"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:layout_weight="0"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/Share"
+            android:padding="10dp"
+            android:src="@drawable/ic_share" />
     </LinearLayout>
 
     <!-- Date / direction card -->

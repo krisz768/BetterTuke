@@ -12,11 +12,13 @@ public class TrackBusRespModel implements Serializable {
     private final float GpsLatitude;
     private final int DelayMin;
     private final int DelaySec;
+    // No delay from the feed yet (Tüke sends it from the second / third stop on), see GTFSRProvider.GetTripDelay
+    private final boolean DelayEstimated;
     private final int Speed;
     private final Date LastUpdate;
     private final String BusNameByStop;
 
-    public TrackBusRespModel(String licensePlateNumber, int stopNumber, String stopId, boolean atStop, float GpsLongitude, float GpsLatitude, int delayMin, int delaySec, Date lastUpdate, int speed, String busNameByStop) {
+    public TrackBusRespModel(String licensePlateNumber, int stopNumber, String stopId, boolean atStop, float GpsLongitude, float GpsLatitude, int delayMin, int delaySec, boolean delayEstimated, Date lastUpdate, int speed, String busNameByStop) {
         LicensePlateNumber = licensePlateNumber;
         StopNumber = stopNumber;
         StopId = stopId;
@@ -25,6 +27,7 @@ public class TrackBusRespModel implements Serializable {
         this.GpsLatitude = GpsLatitude;
         DelayMin = delayMin;
         DelaySec = delaySec;
+        DelayEstimated = delayEstimated;
         LastUpdate = lastUpdate;
         Speed = speed;
         BusNameByStop = busNameByStop;
@@ -60,6 +63,10 @@ public class TrackBusRespModel implements Serializable {
 
     public int getDelaySec() {
         return DelaySec;
+    }
+
+    public boolean isDelayEstimated() {
+        return DelayEstimated;
     }
 
     public Date getLastUpdate() {

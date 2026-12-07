@@ -10,7 +10,7 @@ android {
         applicationId = "hu.krisz768.bettertuke"
         minSdk = 24
         targetSdk = 37
-        versionCode = 87
+        versionCode = 101
         versionName = "3.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -40,7 +40,7 @@ dependencies {
     implementation 'androidx.constraintlayout:constraintlayout:2.2.2'
     implementation 'androidx.navigation:navigation-fragment-ktx:2.10.2'
     implementation 'androidx.navigation:navigation-ui-ktx:2.10.2'
-    implementation 'com.google.android.gms:play-services-maps:18.1.0'
+    implementation 'com.google.android.gms:play-services-maps:20.1.0'
     implementation 'com.google.android.gms:play-services-location:21.4.0'
     implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.2.0'
     implementation 'androidx.core:core-splashscreen:1.2.0'

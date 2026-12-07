@@ -271,6 +271,11 @@ public class OnBoardMainFragment extends Fragment {
             userDatabase.SetPreference("FirstStartComplete", "true");
 
             Intent mainIntent = new Intent(getContext(), MainActivity.class);
+            // A link of the website the app was installed for (see SplashActivity)
+            String AppLink = getActivity() != null ? getActivity().getIntent().getStringExtra("AppLink") : null;
+            if (AppLink != null) {
+                mainIntent.putExtra("AppLink", AppLink);
+            }
             startActivity(mainIntent);
         }
     }

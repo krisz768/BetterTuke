@@ -15,7 +15,9 @@ import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Menu;
 import android.widget.ImageView;
+import android.widget.PopupMenu;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -48,6 +50,8 @@ import hu.krisz768.bettertuke.MainActivity;
 import hu.krisz768.bettertuke.NewApiInterface.GTFSRProvider;
 import hu.krisz768.bettertuke.NewGTFS.NewGTFSDatabase;
 import hu.krisz768.bettertuke.R;
+import hu.krisz768.bettertuke.RoutePlannerFragment.PlannerPlace;
+import hu.krisz768.bettertuke.ShareLinks;
 import hu.krisz768.bettertuke.UserDatabase.UserDatabase;
 import hu.krisz768.bettertuke.api_interface.models.BusPositionRespModel;
 import hu.krisz768.bettertuke.api_interface.models.IncomingBusRespModel;
@@ -120,17 +124,23 @@ public class BottomSheetIncomingBusFragment extends Fragment {
             ScheduleButton.setOnClickListener(view1 -> ((MainActivity)getActivity()).ShowSchedule(mStop, null, null, null, false));
         }
 
-        ImageView DateSelectButton = view.findViewById(R.id.StopDateTimeButton);
-        if (DateTimeSelected) {
-            DateSelectButton.setImageBitmap(HelperProvider.getBitmap(HelperProvider.Bitmaps.DateSelectActive));
-        } else {
-            DateSelectButton.setImageBitmap(HelperProvider.getBitmap(HelperProvider.Bitmaps.DateSelectInactive));
-        }
-        DateSelectButton.setOnClickListener(view13 -> OnSelectDateClick());
+        view.findViewById(R.id.StopDateTimeButton).setOnClickListener(view13 -> OnSelectDateClick());
+        UpdateDateButton(view);
 
         List<BusStops> SelectedPlaceStops = new ArrayList<>();
 
         BusPlaces busPlace = mPlaceList.get(mPlace);
+
+        ImageView RouteButton = view.findViewById(R.id.StopRouteButton);
+        ImageView ShareButton = view.findViewById(R.id.StopShareButton);
+        if (busPlace != null) {
+            PlannerPlace StopPlace = PlannerPlace.OfStop(busPlace.getId(), busPlace.getName());
+            RouteButton.setOnClickListener(v -> OnRouteClick(v, StopPlace));
+            ShareButton.setOnClickListener(v -> OnShareClick(busPlace));
+        } else {
+            RouteButton.setVisibility(View.GONE);
+            ShareButton.setVisibility(View.GONE);
+        }
 
         if (busPlace != null) {
             BusStopName.setText(busPlace.getName());
@@ -273,14 +283,7 @@ public class BottomSheetIncomingBusFragment extends Fragment {
 
             UpdateDateTimeOnSelector(getView());
 
-            if (getView() != null) {
-                ImageView DateSelectButton = getView().findViewById(R.id.StopDateTimeButton);
-                if (DateTimeSelected) {
-                    DateSelectButton.setImageBitmap(HelperProvider.getBitmap(HelperProvider.Bitmaps.DateSelectActive));
-                } else {
-                    DateSelectButton.setImageBitmap(HelperProvider.getBitmap(HelperProvider.Bitmaps.DateSelectInactive));
-                }
-            }
+            UpdateDateButton(getView());
 
 
             new Thread(() -> {
@@ -292,6 +295,46 @@ public class BottomSheetIncomingBusFragment extends Fragment {
         });
 
         TimePicker.show(getChildFragmentManager(), "TimePicker");
+    }
+
+
+    // Route planner to / from this stop (from / to the user's position, when known)
+    private void OnRouteClick(View Anchor, PlannerPlace Place) {
+        Activity A = getActivity();
+        if (!(A instanceof MainActivity)) {
+            return;
+        }
+        MainActivity Main = (MainActivity) A;
+        PopupMenu Popup = new PopupMenu(requireContext(), Anchor);
+        Popup.getMenu().add(Menu.NONE, 1, 0, R.string.RoutePlannerToHere);
+        Popup.getMenu().add(Menu.NONE, 2, 1, R.string.RoutePlannerFromHere);
+        Popup.setOnMenuItemClickListener(item -> {
+            if (item.getItemId() == 1) {
+                Main.OpenRoutePlanner(Main.MyLocationPlace(), Place);
+            } else {
+                Main.OpenRoutePlanner(Place, null);
+            }
+            return true;
+        });
+        Popup.show();
+    }
+
+    // The link of the stop with the selected platform, and the time when it isn't now
+    private void OnShareClick(BusPlaces Place) {
+        if (getContext() == null) {
+            return;
+        }
+        String Url = ShareLinks.Stop(Place.getId(), mStop, DateTimeSelected ? SelectedDate : null, DateTimeSelected ? SelectedTime : null);
+        ShareLinks.Share(getContext(), Place.getName().trim(), Url);
+    }
+
+    // The date icon is highlighted when the list isn't for now
+    private void UpdateDateButton(View view) {
+        if (view == null) {
+            return;
+        }
+        ImageView DateButton = view.findViewById(R.id.StopDateTimeButton);
+        DateButton.setImageBitmap(HelperProvider.getBitmap(DateTimeSelected ? HelperProvider.Bitmaps.DateSelectActive : HelperProvider.Bitmaps.DateSelectInactive));
     }
 
     @SuppressLint("NotifyDataSetChanged")

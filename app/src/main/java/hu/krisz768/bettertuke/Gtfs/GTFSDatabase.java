@@ -6,14 +6,19 @@ import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteStatement;
 import android.util.Log;
 
+import androidx.annotation.Nullable;
+
 import java.io.File;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import hu.krisz768.bettertuke.Database.BusStops;
 import hu.krisz768.bettertuke.Database.LineInfoRoute;
 import hu.krisz768.bettertuke.NewGTFS.NewGTFSDatabase;
+import hu.krisz768.bettertuke.RoutePlanner.ServiceDate;
 
 public class GTFSDatabase {
     private static SQLiteDatabase Sld;
@@ -102,6 +107,181 @@ public class GTFSDatabase {
             log(e.toString());
             return null;
         }
+    }
+
+    // ---- Journey planner ----
+    // This feed has what the Tüke feed lacks: which runs one bus makes one after the other
+    // (block_id), and route drawings for the runs whose Tüke shape doesn't fit (see
+    // RoutePlannerFragment.PlannerData). Its stop ids are the Tüke ones without the "SP".
+
+    // Service ids running on Date (yyyyMMdd): the calendar rules and the calendar_dates exceptions
+    private Set<String> GetActiveServices(String Date) {
+        Set<String> Active = new HashSet<>();
+        String[] Days = {"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"};
+        String Day = Days[ServiceDate.DayOfWeek(Date) - 1];
+
+        Cursor cursor = Sld.rawQuery("SELECT service_id FROM calendar WHERE " + Day + " = 1 AND start_date <= ? AND end_date >= ?;", new String[]{Date, Date});
+        while (cursor.moveToNext()) {
+            Active.add(cursor.getString(0).trim());
+        }
+        cursor.close();
+
+        cursor = Sld.rawQuery("SELECT service_id, exception_type FROM calendar_dates WHERE date = ?;", new String[]{Date});
+        while (cursor.moveToNext()) {
+            if (cursor.getInt(1) == 1) {
+                Active.add(cursor.getString(0).trim());
+            } else if (cursor.getInt(1) == 2) {
+                Active.remove(cursor.getString(0).trim());
+            }
+        }
+        cursor.close();
+        return Active;
+    }
+
+    /**
+     * Runs one bus makes one after the other on Date (yyyyMMdd), the passengers can stay on. Every
+     * pair as {line, first stop id ("SP..."), first departure ("HH:MM:SS")} of the first run, then
+     * the same of the second one.
+     */
+    public List<String[]> GetContinuations(String Date) {
+        List<String[]> Ret = new ArrayList<>();
+        try {
+            Set<String> Active = GetActiveServices(Date);
+            Cursor cursor = Sld.rawQuery("SELECT t.service_id, t.block_id, r.route_short_name, st.stop_id, st.departure_time FROM trips AS t INNER JOIN routes AS r ON r.route_id = t.route_id INNER JOIN stop_times AS st ON st.trip_id = t.trip_id WHERE st.stop_sequence = 0 AND t.block_id IS NOT NULL AND t.block_id <> '' ORDER BY t.service_id, t.block_id, st.departure_time;", null);
+            String PreviousBlock = null;
+            String[] Previous = null;
+            while (cursor.moveToNext()) {
+                String Service = cursor.getString(0) == null ? "" : cursor.getString(0).trim();
+                if (!Active.contains(Service)) {
+                    PreviousBlock = null;
+                    continue;
+                }
+                String Block = Service + "|" + cursor.getString(1).trim();
+                String[] Run = {cursor.getString(2), "SP" + cursor.getString(3), cursor.getString(4)};
+                if (Block.equals(PreviousBlock)) {
+                    Ret.add(new String[]{Previous[0], Previous[1], Previous[2], Run[0], Run[1], Run[2]});
+                }
+                PreviousBlock = Block;
+                Previous = Run;
+            }
+            cursor.close();
+        } catch (Exception e) {
+            log(e.toString());
+        }
+        return Ret;
+    }
+
+    /**
+     * Shape of the run of a line starting at a stop at a time, {lat, lon} in order; empty when
+     * this feed has no such run. Without a run starting at that very time the one with the same
+     * stops is used, see FindTripWithSameStops.
+     * @param StopIds   Tüke stop ids ("SP...") of the run in order
+     * @param Departure "HH:MM:SS" of the run's service day
+     */
+    public List<double[]> GetShapeByStart(String Line, List<String> StopIds, String Departure) {
+        List<double[]> Points = new ArrayList<>();
+        if (StopIds.isEmpty()) {
+            return Points;
+        }
+        try {
+            String Id = WithoutPrefix(StopIds.get(0));
+            Cursor cursor = Sld.rawQuery("SELECT t.trip_id FROM trips AS t INNER JOIN routes AS r ON r.route_id = t.route_id INNER JOIN stop_times AS st ON st.trip_id = t.trip_id WHERE st.stop_sequence = 0 AND st.stop_id = ? AND st.departure_time = ? AND r.route_short_name = ? LIMIT 1;", new String[]{Id, Departure, Line});
+            String TripId = null;
+            if (cursor.moveToNext()) {
+                TripId = cursor.getString(0);
+            }
+            cursor.close();
+            if (TripId == null) {
+                TripId = FindTripWithSameStops(Line, StopIds, Departure);
+            }
+            if (TripId == null) {
+                return Points;
+            }
+            cursor = Sld.rawQuery("SELECT s.shape_pt_lat, s.shape_pt_lon FROM shapes AS s INNER JOIN trips AS t ON t.shape_id = s.shape_id WHERE t.trip_id = ? ORDER BY s.shape_pt_sequence;", new String[]{TripId});
+            while (cursor.moveToNext()) {
+                Points.add(new double[]{cursor.getDouble(0), cursor.getDouble(1)});
+            }
+            cursor.close();
+        } catch (Exception e) {
+            log(e.toString());
+        }
+        return Points;
+    }
+
+    /**
+     * The run of the line with the same stops in the same order as a Tüke run, the one departing
+     * the closest to Departure (on any day): its drawing fits the Tüke run. For the runs whose
+     * time differs a little between the two feeds, e.g. the Sunday 7Y from Malomvölgyi út at 19:22
+     * is 19:20 in this one (and the Tüke feed of 2026-11-14 has no drawing for it either).
+     * null when there is no such run.
+     * @param StopIds   Tüke stop ids ("SP...") of the run in order
+     * @param Departure "HH:MM:SS"
+     */
+    @Nullable
+    public String FindTripWithSameStops(String Line, List<String> StopIds, String Departure) {
+        if (StopIds.isEmpty()) {
+            return null;
+        }
+        try {
+            List<String> Wanted = new ArrayList<>();
+            for (String StopId : StopIds) {
+                Wanted.add(WithoutPrefix(StopId));
+            }
+            int WantedTime = Seconds(Departure);
+
+            // The stops of every run of the line from the same first stop, in order
+            Cursor cursor = Sld.rawQuery("SELECT st.trip_id, st.stop_id, st.departure_time FROM stop_times AS st WHERE st.trip_id IN (SELECT t.trip_id FROM trips AS t INNER JOIN routes AS r ON r.route_id = t.route_id INNER JOIN stop_times AS f ON f.trip_id = t.trip_id WHERE f.stop_sequence = 0 AND f.stop_id = ? AND r.route_short_name = ?) ORDER BY st.trip_id, st.stop_sequence;", new String[]{Wanted.get(0), Line});
+            String Best = null;
+            int BestDifference = Integer.MAX_VALUE;
+            String CurrentTrip = null;
+            int CurrentDeparture = 0;
+            List<String> CurrentStops = new ArrayList<>();
+            while (true) {
+                boolean HasRow = cursor.moveToNext();
+                String TripId = HasRow ? cursor.getString(0) : null;
+                if (CurrentTrip != null && !CurrentTrip.equals(TripId)) {
+                    int Difference = Math.abs(CurrentDeparture - WantedTime);
+                    if (Difference < BestDifference && CurrentStops.equals(Wanted)) {
+                        Best = CurrentTrip;
+                        BestDifference = Difference;
+                    }
+                }
+                if (!HasRow) {
+                    break;
+                }
+                if (!TripId.equals(CurrentTrip)) {
+                    CurrentTrip = TripId;
+                    CurrentStops.clear();
+                    // The first row of a run is its first stop (ordered by stop_sequence)
+                    CurrentDeparture = Seconds(cursor.getString(2));
+                }
+                CurrentStops.add(WithoutPrefix(cursor.getString(1)));
+            }
+            cursor.close();
+            return Best;
+        } catch (Exception e) {
+            log(e.toString());
+            return null;
+        }
+    }
+
+    // "SP2402" (Tüke) / "2402" (this feed) -> "2402"
+    private static String WithoutPrefix(String StopId) {
+        String Id = StopId.trim();
+        if (Id.startsWith("SP")) {
+            Id = Id.substring(2);
+        }
+        try {
+            return Long.toString(Long.parseLong(Id));
+        } catch (NumberFormatException e) {
+            return Id;
+        }
+    }
+
+    // "19:22:00" -> seconds
+    private static int Seconds(String Time) {
+        String[] Parts = Time.trim().split(":");
+        return Integer.parseInt(Parts[0]) * 3600 + Integer.parseInt(Parts[1]) * 60 + (Parts.length > 2 ? Integer.parseInt(Parts[2]) : 0);
     }
 
     public GTFSBusLineData GetLineData (String TripId) {

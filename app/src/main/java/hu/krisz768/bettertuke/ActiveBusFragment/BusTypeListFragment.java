@@ -13,6 +13,7 @@ import android.view.View;
 import android.view.ViewGroup;
 
 import hu.krisz768.bettertuke.ActiveBusActivity;
+import hu.krisz768.bettertuke.HelperProvider;
 import hu.krisz768.bettertuke.R;
 import hu.krisz768.bettertuke.api_interface.models.ActiveBusTypeRespModel;
 
@@ -23,6 +24,9 @@ public class BusTypeListFragment extends Fragment {
     // Bus type shown in the detail pane (two-pane mode), highlighted in the list
     private String mSelectedType;
     private boolean mScrollToSelectedType = false;
+    // The share button of the title: hidden while a type is shown next to the list (two panes), so
+    // only the button of the shown type is there (web: active-buses-page)
+    private boolean mShareShown = true;
 
     public BusTypeListFragment() {
 
@@ -50,6 +54,15 @@ public class BusTypeListFragment extends Fragment {
 
         View view = inflater.inflate(R.layout.fragment_bus_type_list, container, false);
 
+        View ShareButton = view.findViewById(R.id.BusTypeListShareButton);
+        ShareButton.setOnClickListener(v -> {
+            Activity activity = getActivity();
+            if (activity != null) {
+                ((ActiveBusActivity)activity).Share(null);
+            }
+        });
+        ShareButton.setVisibility(mShareShown ? View.VISIBLE : View.INVISIBLE);
+
         RecyclerView Recv = view.findViewById(R.id.BusTypeListRec);
 
         BusTypeListAdapter Btla = new BusTypeListAdapter(mData, this);
@@ -59,6 +72,7 @@ public class BusTypeListFragment extends Fragment {
         ScrollToSelectedTypeIfRequested(Recv);
 
         SwipeRefreshLayout swipeRefreshLayout = view.findViewById(R.id.swiperefreshBusType);
+        HelperProvider.StyleSwipeRefresh(swipeRefreshLayout);
         swipeRefreshLayout.setOnRefreshListener(
                 () -> {
                     Activity activity = getActivity();
@@ -98,6 +112,15 @@ public class BusTypeListFragment extends Fragment {
             if (Recv.getAdapter() != null) {
                 Recv.getAdapter().notifyItemRangeChanged(0, Recv.getAdapter().getItemCount());
             }
+        }
+    }
+
+    // Invisible, not gone: the title doesn't move
+    public void SetShareShown(boolean Shown) {
+        mShareShown = Shown;
+        View view = getView();
+        if (view != null) {
+            view.findViewById(R.id.BusTypeListShareButton).setVisibility(Shown ? View.VISIBLE : View.INVISIBLE);
         }
     }
 

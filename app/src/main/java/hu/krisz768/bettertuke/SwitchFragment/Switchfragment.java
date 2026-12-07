@@ -228,6 +228,11 @@ public class Switchfragment extends Fragment {
         }
     }
 
+    // The platform chosen now (the share link of SwitchActivity)
+    public String GetCurrentStopId() {
+        return CurrentStopID;
+    }
+
     public void OnStopClick(String StopID) {
         CurrentStopID = StopID;
         Sbssa.setSelectedStop(StopID);
@@ -303,10 +308,15 @@ public class Switchfragment extends Fragment {
 
             if (BusPosition != null) {
 
+                String DelayText = BusPosition.getDelayMin() >= 0 ? "+" + BusPosition.getDelayMin() : String.valueOf(BusPosition.getDelayMin());
+                if (BusPosition.isDelayEstimated()) {
+                    // No delay from the feed yet, only a lower estimate
+                    DelayText = "~" + DelayText;
+                }
                 if (BusPosition.getDelayMin()==1){
-                    BusArrInfo.setText(ctx.getString(R.string.SwitchTimeStringOneMinute, ArrTime, BusPosition.getDelayMin() >= 0 ? "+" + BusPosition.getDelayMin() : BusPosition.getDelayMin()));
+                    BusArrInfo.setText(ctx.getString(R.string.SwitchTimeStringOneMinute, ArrTime, DelayText));
                 } else {
-                    BusArrInfo.setText(ctx.getString(R.string.SwitchTimeString, ArrTime, BusPosition.getDelayMin() >= 0 ? "+" + BusPosition.getDelayMin() : BusPosition.getDelayMin()));
+                    BusArrInfo.setText(ctx.getString(R.string.SwitchTimeString, ArrTime, DelayText));
                 }
 
                 Calendar Parsecalendar = Calendar.getInstance();

@@ -6,6 +6,7 @@ import androidx.core.splashscreen.SplashScreen;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -14,6 +15,8 @@ import android.util.Log;
 
 import java.io.File;
 import java.util.Date;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import hu.krisz768.bettertuke.Gtfs.GTFSDatabase;
 import hu.krisz768.bettertuke.Gtfs.GTFSDatabaseManager;
@@ -75,6 +78,8 @@ public class SplashActivity extends AppCompatActivity {
         if (FirstStart != null && FirstStart.equals("true")){
             new Thread(this::CheckForUpdates).start();
         } else {
+            // A new install: the website offer is only for the users of older versions
+            userDatabase.SetPreference(MainActivity.WEB_PROMO_PREF, "true");
             ShowSetupScreen();
         }
     }
@@ -112,6 +117,78 @@ public class SplashActivity extends AppCompatActivity {
         }
     }
 
+    // A place from outside: a geo: link opened with the app, or a text shared to it (e.g. a place
+    // from Google Maps). MainActivity opens the route planner to it.
+    private String LocationLinkOfIntent() {
+        Intent I = getIntent();
+        if (I == null) {
+            return null;
+        }
+        if (Intent.ACTION_VIEW.equals(I.getAction()) && I.getData() != null && "geo".equalsIgnoreCase(I.getData().getScheme())) {
+            return I.getDataString();
+        }
+        if (Intent.ACTION_SEND.equals(I.getAction()) && AppLinkOfIntent() == null) {
+            CharSequence Text = I.getCharSequenceExtra(Intent.EXTRA_TEXT);
+            String Subject = I.getStringExtra(Intent.EXTRA_SUBJECT);
+            StringBuilder Sb = new StringBuilder();
+            if (Subject != null && (Text == null || !Text.toString().contains(Subject))) {
+                Sb.append(Subject).append('\n');
+            }
+            if (Text != null) {
+                Sb.append(Text);
+            }
+            return Sb.length() == 0 ? null : Sb.toString();
+        }
+        return null;
+    }
+
+    private void AddLocationLink(Intent Next) {
+        String Link = LocationLinkOfIntent();
+        if (Link != null) {
+            Next.putExtra("LocationLink", Link);
+            // Into the app's own task, not the one of the app that shared the place, and reusing
+            // the main screen if it is open
+            Next.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        }
+    }
+
+    // A link of the website (App Links, see ShareLinks): MainActivity opens its screen, after the
+    // database check like the links above
+    private void AddAppLink(Intent Next) {
+        String Link = AppLinkOfIntent();
+        if (Link != null) {
+            Next.putExtra("AppLink", Link);
+            // Into the app's own task, reusing the main screen if it is open (onNewIntent)
+            Next.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        }
+    }
+
+    private static final Pattern URL = Pattern.compile("https?://\\S+");
+
+    // The website link the app is opened with, or one shared to it (a share of this app or the
+    // website: a title and the link), which opens its screen and not the route planner
+    private String AppLinkOfIntent() {
+        Intent I = getIntent();
+        if (I == null) {
+            return null;
+        }
+        if (Intent.ACTION_VIEW.equals(I.getAction())) {
+            return ShareLinks.IsAppLink(I.getData()) ? I.getDataString() : null;
+        }
+        if (Intent.ACTION_SEND.equals(I.getAction())) {
+            CharSequence Text = I.getCharSequenceExtra(Intent.EXTRA_TEXT);
+            if (Text != null) {
+                Matcher M = URL.matcher(Text);
+                while (M.find()) {
+                    if (ShareLinks.IsAppLink(Uri.parse(M.group()))) {
+                        return M.group();
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
     private void StartMain() {
         Date FinishDate = new Date();
         if (FinishDate.getTime() - StartTime.getTime() < 500 && !(Build.VERSION.SDK_INT < 31)) {
@@ -130,6 +207,8 @@ public class SplashActivity extends AppCompatActivity {
             mainIntent.putExtra("ShortcutType", b.getInt("ShortcutType"));
             mainIntent.putExtra("ShortcutId", b.getString("ShortcutId"));
         }
+        AddLocationLink(mainIntent);
+        AddAppLink(mainIntent);
 
         startActivity(mainIntent);
     }
@@ -157,6 +236,8 @@ public class SplashActivity extends AppCompatActivity {
             updateIntent.putExtra("ShortcutType", b.getInt("ShortcutType"));
             updateIntent.putExtra("ShortcutId", b.getString("ShortcutId"));
         }
+        AddLocationLink(updateIntent);
+        AddAppLink(updateIntent);
 
         startActivity(updateIntent);
     }
@@ -172,6 +253,8 @@ public class SplashActivity extends AppCompatActivity {
         }
 
         Intent mainIntent = new Intent(this, UpdateAndOnboarding.class);
+        AddLocationLink(mainIntent);
+        AddAppLink(mainIntent);
         startActivity(mainIntent);
     }
 

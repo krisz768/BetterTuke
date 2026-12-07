@@ -1,7 +1,10 @@
 package hu.krisz768.bettertuke.SearchFragment;
 
 import android.annotation.SuppressLint;
+import android.content.Context;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 
 import androidx.annotation.NonNull;
 import androidx.fragment.app.Fragment;
@@ -26,18 +29,34 @@ import hu.krisz768.bettertuke.models.SearchResult;
 
 public class SearchViewFragment extends Fragment {
     private static final String ALLITEM = "AllItem";
+    private static final String PICKER = "Picker";
     private SearchResult[] mAllItem;
+    private boolean mPicker;
     private SearchAdapter searchAdapter;
     private boolean Fav;
+
+    // Addresses are searched a moment after typing stops (online), then put below the stops and lines
+    private static final long ADDRESS_DELAY_MS = 450;
+    private static final int ADDRESS_MIN_LENGTH = 3;
+    private final Handler AddressHandler = new Handler(Looper.getMainLooper());
+    private Runnable PendingAddressSearch;
+    // Results of an older text arriving late are dropped
+    private int AddressGeneration = 0;
 
     public SearchViewFragment() {
 
     }
 
     public static SearchViewFragment newInstance(SearchResult[] AllItem) {
+        return newInstance(AllItem, false);
+    }
+
+    // Picker: choosing a place for the route planner ("My location" on top of the favorites)
+    public static SearchViewFragment newInstance(SearchResult[] AllItem, boolean Picker) {
         SearchViewFragment fragment = new SearchViewFragment();
         Bundle args = new Bundle();
         args.putSerializable(ALLITEM, AllItem);
+        args.putBoolean(PICKER, Picker);
         fragment.setArguments(args);
         return fragment;
     }
@@ -47,6 +66,7 @@ public class SearchViewFragment extends Fragment {
         super.onCreate(savedInstanceState);
         if (getArguments() != null) {
             mAllItem = (SearchResult[]) getArguments().getSerializable(ALLITEM);
+            mPicker = getArguments().getBoolean(PICKER);
         }
 
         Fav = true;
@@ -61,7 +81,7 @@ public class SearchViewFragment extends Fragment {
         RecyclerView.LayoutManager mLayoutManager = new LinearLayoutManager(getActivity());
         recyclerView.setLayoutManager(mLayoutManager);
 
-        searchAdapter = new SearchAdapter(GetFavoriteStops(), getContext(), this);
+        searchAdapter = new SearchAdapter(GetFavoriteStops(), getContext(), this, mPicker);
         recyclerView.setAdapter(searchAdapter);
 
         if (getContext() == null) {
@@ -73,7 +93,8 @@ public class SearchViewFragment extends Fragment {
         ItemTouchHelper.Callback callback = new ItemTouchHelper.SimpleCallback(ItemTouchHelper.UP | ItemTouchHelper.DOWN, 0) {
             @Override
             public boolean onMove(@NonNull RecyclerView recyclerView, @NonNull RecyclerView.ViewHolder viewHolder, @NonNull RecyclerView.ViewHolder target) {
-                if (target.getAdapterPosition() != 0) {
+                // Only the favorite stops can be reordered
+                if (target.getAdapterPosition() >= searchAdapter.FixedRows() && target.getItemViewType() == 1 && viewHolder.getItemViewType() == 1) {
                     searchAdapter.notifyItemMoved(viewHolder.getAdapterPosition(), target.getAdapterPosition());
 
                     int FirstId = userDatabase.GetId(((SearchAdapter.ViewHolderStop)viewHolder).GetStopId(), UserDatabase.FavoriteType.Stop);
@@ -88,7 +109,7 @@ public class SearchViewFragment extends Fragment {
 
             @Override
             public int getDragDirs(@NonNull RecyclerView recyclerView, @NonNull RecyclerView.ViewHolder viewHolder) {
-                return viewHolder.getAdapterPosition() != 0 ? super.getDragDirs(recyclerView, viewHolder) : 0;
+                return viewHolder.getAdapterPosition() >= searchAdapter.FixedRows() && viewHolder.getItemViewType() == 1 ? super.getDragDirs(recyclerView, viewHolder) : 0;
             }
 
             @Override
@@ -119,6 +140,16 @@ public class SearchViewFragment extends Fragment {
 
         List<SearchResult> searchResultList = new ArrayList<>();
 
+        // Favorite places: in the route planner's picker above the favorite stops, in the normal
+        // search under them
+        List<SearchResult> placeList = new ArrayList<>();
+        for (UserDatabase.FavoritePlace Place : userDatabase.GetFavoritePlaces()) {
+            placeList.add(new SearchResult(SearchResult.SearchType.FavPlace, Place.Label, Place));
+        }
+        if (mPicker) {
+            searchResultList.addAll(placeList);
+        }
+
         for (Favorite favorite : favorites) {
             NewGTFSDatabase Dm = new NewGTFSDatabase(getContext());
 
@@ -129,14 +160,80 @@ public class SearchViewFragment extends Fragment {
             }
         }
 
+        if (!mPicker) {
+            searchResultList.addAll(placeList);
+        }
+
         SearchResult[] searchResults = new SearchResult[searchResultList.size()];
         searchResultList.toArray(searchResults);
 
         return searchResults;
     }
 
+    // Long press on a favorite place: remove it from the favorites
+    public void OnFavoritePlaceLongClick(UserDatabase.FavoritePlace Place) {
+        if (getContext() == null) {
+            return;
+        }
+        new com.google.android.material.dialog.MaterialAlertDialogBuilder(getContext())
+                .setTitle(Place.Label)
+                .setMessage(R.string.FavoritePlaceDeleteQuestion)
+                .setPositiveButton(R.string.Delete, (dialog, which) -> {
+                    new UserDatabase(getContext()).DeleteFavoritePlace(Place.Latitude, Place.Longitude);
+                    if (searchAdapter != null && Fav) {
+                        searchAdapter.UpdateResults(GetFavoriteStops(), true);
+                        searchAdapter.notifyDataSetChanged();
+                    }
+                })
+                .setNegativeButton(R.string.Cancel, null)
+                .show();
+    }
+
+    @Override
+    public void onDestroyView() {
+        super.onDestroyView();
+        CancelAddressSearch();
+    }
+
+    private void CancelAddressSearch() {
+        AddressGeneration++;
+        if (PendingAddressSearch != null) {
+            AddressHandler.removeCallbacks(PendingAddressSearch);
+            PendingAddressSearch = null;
+        }
+    }
+
+    private void ScheduleAddressSearch(String Text, SearchResult[] Local) {
+        Context Ctx = getContext();
+        if (Ctx == null || Text.trim().length() < ADDRESS_MIN_LENGTH || !AddressSearch.IsAvailable()) {
+            return;
+        }
+        final Context AppCtx = Ctx.getApplicationContext();
+        final int Gen = AddressGeneration;
+        PendingAddressSearch = () -> new Thread(() -> {
+            List<AddressSearch.AddressResult> Found = AddressSearch.Search(AppCtx, Text);
+            AddressHandler.post(() -> ShowAddresses(Gen, Local, Found));
+        }).start();
+        AddressHandler.postDelayed(PendingAddressSearch, ADDRESS_DELAY_MS);
+    }
+
+    @SuppressLint("NotifyDataSetChanged")
+    private void ShowAddresses(int Gen, SearchResult[] Local, List<AddressSearch.AddressResult> Found) {
+        if (Gen != AddressGeneration || searchAdapter == null || !isAdded() || Found.isEmpty()) {
+            return;
+        }
+        List<SearchResult> Combined = new ArrayList<>(java.util.Arrays.asList(Local));
+        Combined.add(new SearchResult(SearchResult.SearchType.Label, getString(R.string.RoutePlannerAddresses), null));
+        for (AddressSearch.AddressResult Address : Found) {
+            Combined.add(new SearchResult(SearchResult.SearchType.Address, Address.Label(), Address));
+        }
+        searchAdapter.UpdateResults(Combined.toArray(new SearchResult[0]), false);
+        searchAdapter.notifyDataSetChanged();
+    }
+
     @SuppressLint("NotifyDataSetChanged")
     public void OnSearchTextChanged(String text) {
+        CancelAddressSearch();
         if (searchAdapter != null) {
             if (text.equals("")) {
                 Fav = true;
@@ -159,6 +256,8 @@ public class SearchViewFragment extends Fragment {
 
             searchAdapter.UpdateResults(Results, false);
             searchAdapter.notifyDataSetChanged();
+
+            ScheduleAddressSearch(text, Results);
         }
     }
 

@@ -17,6 +17,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:minHeight="?attr/actionBarSize"
+            app:menu="@menu/switch_activity_menu"
             app:navigationIcon="@drawable/outline_arrow_back_24"
             app:navigationIconTint="?attr/colorPrimary"
             app:title="@string/SwitchBusActivityTitle" />

@@ -3,6 +3,7 @@ package hu.krisz768.bettertuke.models;
 import com.google.android.gms.maps.model.LatLng;
 
 import hu.krisz768.bettertuke.Database.BusLine;
+import hu.krisz768.bettertuke.RoutePlannerFragment.RoutePlannerState;
 
 public class BackStack {
     private final Integer CurrentPlace;
@@ -15,8 +16,14 @@ public class BackStack {
     private final IncomBusBackStack IncomBusMode;
     private final String ActiveBusType;
     private final SwitchBackStack switchBackStack;
+    // The route planner was open (null otherwise)
+    private final RoutePlannerState PlannerState;
 
     public BackStack(Integer currentPlace, String currentStop, String currentBusTrack, BusLine busLine, ScheduleBackStack scheduleBackStack, boolean IsBackButtonCollapse, LatLng SelectedPlace, IncomBusBackStack IncomBusMode, String activeBusType, SwitchBackStack switchBackStack) {
+        this(currentPlace, currentStop, currentBusTrack, busLine, scheduleBackStack, IsBackButtonCollapse, SelectedPlace, IncomBusMode, activeBusType, switchBackStack, null);
+    }
+
+    public BackStack(Integer currentPlace, String currentStop, String currentBusTrack, BusLine busLine, ScheduleBackStack scheduleBackStack, boolean IsBackButtonCollapse, LatLng SelectedPlace, IncomBusBackStack IncomBusMode, String activeBusType, SwitchBackStack switchBackStack, RoutePlannerState plannerState) {
         CurrentPlace = currentPlace;
         CurrentStop = currentStop;
         CurrentBusTrack = currentBusTrack;
@@ -27,6 +34,11 @@ public class BackStack {
         this.IncomBusMode = IncomBusMode;
         ActiveBusType = activeBusType;
         this.switchBackStack = switchBackStack;
+        PlannerState = plannerState;
+    }
+
+    public RoutePlannerState getPlannerState() {
+        return PlannerState;
     }
 
     public Integer getCurrentPlace() {

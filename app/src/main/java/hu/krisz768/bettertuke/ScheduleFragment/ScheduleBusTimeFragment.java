@@ -199,6 +199,13 @@ public class ScheduleBusTimeFragment extends Fragment {
             }
         });
 
+        // The line with the direction and the date shown now
+        view.findViewById(R.id.BusLineTimeShareIcon).setOnClickListener(v -> {
+            if (getActivity() instanceof ScheduleActivity) {
+                ((ScheduleActivity) getActivity()).ShareSchedule(mLineNum, SelectedWay, SelectedDate);
+            }
+        });
+
         SimpleDateFormat formatter = new SimpleDateFormat("yyyy. MM. dd.", Locale.US);
         SimpleDateFormat formatter2 = new SimpleDateFormat("yyyyMMdd", Locale.US);
         Date date = new Date();
@@ -226,6 +233,7 @@ public class ScheduleBusTimeFragment extends Fragment {
         });
 
         SwipeRefreshLayout swipeRefreshLayout = view.findViewById(R.id.swiperefresh);
+        HelperProvider.StyleSwipeRefresh(swipeRefreshLayout);
         swipeRefreshLayout.setOnRefreshListener(
                 () -> {
                     ReloadSchedules(view);

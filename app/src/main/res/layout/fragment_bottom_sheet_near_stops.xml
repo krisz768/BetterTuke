@@ -13,16 +13,23 @@
         android:minHeight="52dp"
         android:layout_weight="0"
         android:gravity="center_vertical"
-        android:orientation="vertical"
+        android:orientation="horizontal"
         android:paddingStart="24dp"
-        android:paddingEnd="24dp">
+        android:paddingEnd="16dp">
 
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <!-- At most 2 lines ("Haltestellen in der Nähe:" next to the three buttons) -->
         <TextView
             android:id="@+id/NearStopTitle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:ellipsize="end"
-            android:maxLines="1"
+            android:maxLines="2"
             android:text="@string/NearStops"
             android:textAppearance="@style/TextAppearance.BetterTuke.SheetTitle" />
 
@@ -33,6 +40,26 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:textAppearance="@style/TextAppearance.BetterTuke.Supporting" />
+    </LinearLayout>
+
+        <ImageView
+            android:id="@+id/NearStopFavoriteButton"
+            style="@style/Widget.BetterTuke.HeaderAction"
+            android:layout_marginStart="12dp"
+            android:contentDescription="@string/FavoriteButton"
+            android:src="@drawable/favicon_01" />
+
+        <ImageView
+            android:id="@+id/NearStopRouteButton"
+            style="@style/Widget.BetterTuke.HeaderAction"
+            android:contentDescription="@string/RoutePlanner"
+            android:src="@drawable/ic_route_planner" />
+
+        <ImageView
+            android:id="@+id/NearStopShareButton"
+            style="@style/Widget.BetterTuke.HeaderAction"
+            android:contentDescription="@string/Share"
+            android:src="@drawable/ic_share" />
     </LinearLayout>
 
     <View

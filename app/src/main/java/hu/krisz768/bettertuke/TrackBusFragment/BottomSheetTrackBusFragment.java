@@ -20,8 +20,11 @@ import com.google.android.gms.ads.AdRequest;
 import com.google.android.gms.ads.AdView;
 import com.google.android.gms.maps.model.LatLng;
 
+import java.text.SimpleDateFormat;
 import java.util.Calendar;
+import java.util.Date;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -32,6 +35,8 @@ import hu.krisz768.bettertuke.HelperProvider;
 import hu.krisz768.bettertuke.MainActivity;
 import hu.krisz768.bettertuke.NewApiInterface.GTFSRProvider;
 import hu.krisz768.bettertuke.R;
+import hu.krisz768.bettertuke.RoutePlannerFragment.PlannerPlace;
+import hu.krisz768.bettertuke.ShareLinks;
 import hu.krisz768.bettertuke.UserDatabase.UserDatabase;
 import hu.krisz768.bettertuke.api_interface.models.TrackBusRespModel;
 import hu.krisz768.bettertuke.models.BusAttributes;
@@ -100,6 +105,25 @@ public class BottomSheetTrackBusFragment extends Fragment {
         BusNum.setTextColor(WhiteColor);
 
         BusText.setText(mBusLine.getRouteInfo().getLineName());
+
+        // Planning from the bus the passenger is on: only for the run of today (live position)
+        View RouteButton = view.findViewById(R.id.TrackBusRouteButton);
+        if (mBusLine.getDate() != null) {
+            RouteButton.setVisibility(View.GONE);
+        }
+        RouteButton.setOnClickListener(v -> {
+            Activity activity = getActivity();
+            if (activity instanceof MainActivity) {
+                String Label = getString(R.string.RoutePlannerBusLabel, mBusLine.getRouteInfo().getLineNum(), mBusLine.getRouteInfo().getLineName());
+                ((MainActivity) activity).OpenRoutePlanner(PlannerPlace.OfBus(mBusLine.getLineId(), null, Label), null);
+            }
+        });
+
+        // The link of the run (with its day, no date means today) and the stop the user came from
+        view.findViewById(R.id.TrackBusShareButton).setOnClickListener(v -> {
+            String Date = mBusLine.getDate() != null ? mBusLine.getDate() : new SimpleDateFormat("yyyyMMdd", Locale.US).format(new Date());
+            ShareLinks.Share(requireContext(), getString(R.string.BusText, mBusLine.getRouteInfo().getLineNum()), ShareLinks.Trip(mBusLine.getLineId(), Date, mStop));
+        });
 
         findBusAttributes(view);
 

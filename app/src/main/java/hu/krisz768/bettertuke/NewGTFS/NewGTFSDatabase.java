@@ -14,8 +14,10 @@ import java.util.Calendar;
 import java.util.Collection;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 import hu.krisz768.bettertuke.Database.BusLine;
 import hu.krisz768.bettertuke.Database.BusNum;
@@ -28,6 +30,8 @@ import hu.krisz768.bettertuke.Database.LineInfoRouteInfo;
 import hu.krisz768.bettertuke.Database.LineInfoTravelTime;
 import hu.krisz768.bettertuke.Gtfs.GTFSBusLineData;
 import hu.krisz768.bettertuke.Gtfs.GTFSDatabase;
+import hu.krisz768.bettertuke.RoutePlanner.ServiceDate;
+import hu.krisz768.bettertuke.RoutePlanner.TimetableBuilder;
 import hu.krisz768.bettertuke.api_interface.models.IncomingBusRespModel;
 
 public class NewGTFSDatabase {
@@ -173,12 +177,12 @@ public class NewGTFSDatabase {
     // The directions of the line, one entry each, named after the most frequent headsign (the main
     // destination, e.g. "Hősök tere" for the 4, not the list of every short turn)
     public BusVariation[] GetBusVariations(String LineNum) {
-        return GetMainHeadsigns("SELECT t.direction_id, substr(t.trip_headsign, length(r.route_short_name) + 2) AS headsign, count(*) AS trip_count FROM trips AS t INNER JOIN routes AS r ON t.route_id = r.route_id WHERE r.route_short_name = ? GROUP BY t.direction_id, headsign ORDER BY t.direction_id, trip_count DESC, headsign;", new String[]{LineNum});
+        return GetMainHeadsigns("SELECT t.direction_id, CASE WHEN substr(t.trip_headsign, 1, length(r.route_short_name) + 1) = r.route_short_name || ' ' THEN substr(t.trip_headsign, length(r.route_short_name) + 2) ELSE t.trip_headsign END AS headsign, count(*) AS trip_count FROM trips AS t INNER JOIN routes AS r ON t.route_id = r.route_id WHERE r.route_short_name = ? GROUP BY t.direction_id, headsign ORDER BY t.direction_id, trip_count DESC, headsign;", new String[]{LineNum});
     }
 
     // Same as GetBusVariations, counting only the trips that serve the stop
     public BusVariation[] GetBusVariationsFromStop(String LineNum, String StopId) {
-        return GetMainHeadsigns("SELECT t.direction_id, substr(t.trip_headsign, length(r.route_short_name) + 2) AS headsign, count(DISTINCT t.trip_id) AS trip_count FROM trips AS t INNER JOIN routes AS r ON t.route_id = r.route_id INNER JOIN stop_times AS st ON st.trip_id = t.trip_id WHERE st.stop_id = ? AND r.route_short_name = ? GROUP BY t.direction_id, headsign ORDER BY t.direction_id, trip_count DESC, headsign;", new String[]{StopId, LineNum});
+        return GetMainHeadsigns("SELECT t.direction_id, CASE WHEN substr(t.trip_headsign, 1, length(r.route_short_name) + 1) = r.route_short_name || ' ' THEN substr(t.trip_headsign, length(r.route_short_name) + 2) ELSE t.trip_headsign END AS headsign, count(DISTINCT t.trip_id) AS trip_count FROM trips AS t INNER JOIN routes AS r ON t.route_id = r.route_id INNER JOIN stop_times AS st ON st.trip_id = t.trip_id WHERE st.stop_id = ? AND r.route_short_name = ? GROUP BY t.direction_id, headsign ORDER BY t.direction_id, trip_count DESC, headsign;", new String[]{StopId, LineNum});
     }
 
     // Rows: direction_id, headsign, trip count, sorted by direction then count descending
@@ -296,7 +300,9 @@ public class NewGTFSDatabase {
             GetTime.set(Calendar.MINUTE, Integer.parseInt(Time.split(":")[1]));
 
 
-            Cursor cursor = Sld.rawQuery("SELECT t.trip_id, t.shape_id, r.route_short_name, substr(t.trip_headsign, length(r.route_short_name)+2) as trip_headsign, st.arrival_time, st2.arrival_time AS start_time FROM trips AS t INNER JOIN routes AS r ON t.route_id = r.route_id INNER JOIN stop_times AS st ON st.trip_id = t.trip_id INNER JOIN stop_times AS st2 ON st2.trip_id = t.trip_id INNER JOIN calendar_dates AS cd ON cd.service_id = t.service_id WHERE st.stop_id = '" + StopId + "' AND cd.date = '" + Date + "' AND st2.stop_sequence = 1 ORDER BY st.arrival_time;", null);
+            Cursor cursor = Sld.rawQuery("SELECT t.trip_id, t.shape_id, r.route_short_name, CASE WHEN substr(t.trip_headsign, 1, length(r.route_short_name) + 1) = r.route_short_name || ' ' THEN substr(t.trip_headsign, length(r.route_short_name) + 2) ELSE t.trip_headsign END as trip_headsign, st.arrival_time, st2.arrival_time AS start_time FROM trips AS t INNER JOIN routes AS r ON t.route_id = r.route_id INNER JOIN stop_times AS st ON st.trip_id = t.trip_id INNER JOIN stop_times AS st2 ON st2.trip_id = t.trip_id INNER JOIN calendar_dates AS cd ON cd.service_id = t.service_id WHERE st.stop_id = '" + StopId + "' AND cd.date = '" + Date + "' AND st2.stop_sequence = 1 AND EXISTS (SELECT 1 FROM stop_times AS st3 WHERE st3.trip_id = st.trip_id AND st3.stop_sequence > st.stop_sequence) ORDER BY st.arrival_time;", null);
+            // EXISTS: not the last stop of the trip, it ends there and doesn't depart (a loop
+            // line's first stop stays, it is the same stop at both ends)
 
             while (cursor.moveToNext()) {
 
@@ -372,6 +378,20 @@ public class NewGTFSDatabase {
                         GTFSId = gtfsDatabase.ConvertTripId(StartStop.getStopId(), String.format("%02d", DepartureHour+24) + ":" + String.format("%02d", DepartureMinute) + ":00", dateFormat.format(date), lineInfoRouteInfo.getLineNum());
                     }
 
+                    if (GTFSId == null) {
+                        // No run starting at that very time in the other feed (e.g. the Sunday 7Y
+                        // at 19:22 is 19:20 there): the drawing of the run with the same stops.
+                        // Not for the continuation below, that is another bus.
+                        List<String> StopIds = new ArrayList<>();
+                        for (LineInfoTravelTime TravelTime : lineInfoTravelTimes) {
+                            StopIds.add(TravelTime.getStopId());
+                        }
+                        String SimilarId = gtfsDatabase.FindTripWithSameStops(lineInfoRouteInfo.getLineNum(), StopIds, cursor.getString(7));
+                        if (SimilarId != null) {
+                            lineInfoRoute = gtfsDatabase.GetGTFSGPSRoute(SimilarId);
+                        }
+                    }
+
                     if (GTFSId != null) {
                         lineInfoRoute = gtfsDatabase.GetGTFSGPSRoute(GTFSId);
                         String CTripIdGTFS = gtfsDatabase.GetContinueTrip(GTFSId, String.format("%02d", DepartureHour) + ":" + String.format("%02d", DepartureMinute) + ":00");
@@ -390,7 +410,8 @@ public class NewGTFSDatabase {
                     }
                 }
 
-                if (lineInfoRoute == null) {
+                // The Tüke drawing when the other feed has none (an empty one counts as none)
+                if (lineInfoRoute == null || lineInfoRoute.length == 0) {
                     lineInfoRoute = GetBusLineRouteById(cursor.getInt(6));
                 }
 
@@ -432,7 +453,7 @@ public class NewGTFSDatabase {
         try
         {
             LineInfoRouteInfo ret = null;
-            Cursor cursor = Sld.rawQuery("SELECT r.route_short_name, substr(t.trip_headsign, length(r.route_short_name)+2) FROM trips AS t INNER JOIN routes AS r ON r.route_id = t.route_id WHERE t.trip_id = '" + Id + "';", null);
+            Cursor cursor = Sld.rawQuery("SELECT r.route_short_name, CASE WHEN substr(t.trip_headsign, 1, length(r.route_short_name) + 1) = r.route_short_name || ' ' THEN substr(t.trip_headsign, length(r.route_short_name) + 2) ELSE t.trip_headsign END FROM trips AS t INNER JOIN routes AS r ON r.route_id = t.route_id WHERE t.trip_id = '" + Id + "';", null);
             while(cursor.moveToNext()) {
                 ret = new LineInfoRouteInfo(Id, cursor.getString(0), cursor.getString(1));
             }
@@ -879,11 +900,182 @@ public class NewGTFSDatabase {
         Sld.endTransaction();
     }
 
+    // ---- Journey planner ----
+
+    public String GetFeedVersion() {
+        try {
+            String Version = "";
+            Cursor cursor = Sld.rawQuery("SELECT feed_version FROM feed_info;", null);
+            while (cursor.moveToNext()) {
+                Version = cursor.getString(0);
+            }
+            cursor.close();
+            return Version == null ? "" : Version;
+        } catch (Exception e) {
+            log(e.toString());
+            return "";
+        }
+    }
+
+    // Service ids running on Date (yyyyMMdd): the calendar rules and the calendar_dates exceptions.
+    // The Tüke feed has trailing spaces in some service ids, they are trimmed.
+    private Set<String> GetActiveServices(String Date) {
+        Set<String> Active = new HashSet<>();
+        String[] Days = {"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"};
+        String Day = Days[ServiceDate.DayOfWeek(Date) - 1];
+
+        Cursor cursor = Sld.rawQuery("SELECT service_id FROM calendar WHERE " + Day + " = 1 AND start_date <= ? AND end_date >= ?;", new String[]{Date, Date});
+        while (cursor.moveToNext()) {
+            Active.add(cursor.getString(0).trim());
+        }
+        cursor.close();
+
+        cursor = Sld.rawQuery("SELECT service_id, exception_type FROM calendar_dates WHERE date = ?;", new String[]{Date});
+        while (cursor.moveToNext()) {
+            if (cursor.getInt(1) == 1) {
+                Active.add(cursor.getString(0).trim());
+            } else if (cursor.getInt(1) == 2) {
+                Active.remove(cursor.getString(0).trim());
+            }
+        }
+        cursor.close();
+        return Active;
+    }
+
+    // "25:10:00" -> seconds
+    private static int ParsePlannerTime(String Time) {
+        String[] Parts = Time.trim().split(":");
+        return Integer.parseInt(Parts[0]) * 3600 + Integer.parseInt(Parts[1]) * 60 + (Parts.length > 2 ? Integer.parseInt(Parts[2]) : 0);
+    }
+
+    /**
+     * Fills the journey planner's network: all stops, and the trips of the base day and the days
+     * before (only its trips running past midnight) and after. Reads every stop time, takes a few
+     * hundred milliseconds: call it on a background thread.
+     */
+    public boolean FillPlannerTimetable(TimetableBuilder Builder) {
+        try {
+            String BaseDate = Builder.GetBaseDate();
+
+            Cursor cursor = Sld.rawQuery("SELECT stop_id, stop_code, stop_name, stop_desc, stop_lat, stop_lon FROM stops;", null);
+            while (cursor.moveToNext()) {
+                Builder.AddStop(cursor.getString(0), cursor.getString(1), cursor.getString(2), cursor.getString(3), cursor.getDouble(4), cursor.getDouble(5));
+            }
+            cursor.close();
+
+            HashMap<String, String> LineNames = new HashMap<>();
+            cursor = Sld.rawQuery("SELECT route_id, route_short_name FROM routes;", null);
+            while (cursor.moveToNext()) {
+                LineNames.put(cursor.getString(0), cursor.getString(1));
+            }
+            cursor.close();
+
+            String[] Dates = {ServiceDate.AddDays(BaseDate, -1), BaseDate, ServiceDate.AddDays(BaseDate, 1)};
+            List<Set<String>> Services = new ArrayList<>();
+            for (String Date : Dates) {
+                Services.add(GetActiveServices(Date));
+            }
+
+            // trip_id -> {route_id, service_id, headsign}
+            HashMap<String, String[]> Trips = new HashMap<>();
+            cursor = Sld.rawQuery("SELECT trip_id, route_id, service_id, trip_headsign FROM trips;", null);
+            while (cursor.moveToNext()) {
+                Trips.put(cursor.getString(0), new String[]{cursor.getString(1), cursor.getString(2).trim(), cursor.getString(3)});
+            }
+            cursor.close();
+
+            List<String> StopIds = new ArrayList<>();
+            List<int[]> Times = new ArrayList<>();
+            String CurrentTrip = null;
+
+            cursor = Sld.rawQuery("SELECT trip_id, arrival_time, departure_time, stop_id, stop_sequence FROM stop_times ORDER BY trip_id, stop_sequence;", null);
+            while (true) {
+                boolean HasRow = cursor.moveToNext();
+                String TripId = HasRow ? cursor.getString(0) : null;
+                if (CurrentTrip != null && !CurrentTrip.equals(TripId)) {
+                    AddPlannerTrip(Builder, CurrentTrip, Trips.get(CurrentTrip), LineNames, Dates, Services, StopIds, Times);
+                    StopIds.clear();
+                    Times.clear();
+                }
+                if (!HasRow) {
+                    break;
+                }
+                CurrentTrip = TripId;
+                try {
+                    StopIds.add(cursor.getString(3));
+                    Times.add(new int[]{ParsePlannerTime(cursor.getString(1)), ParsePlannerTime(cursor.getString(2)), cursor.getInt(4)});
+                } catch (Exception e) {
+                    // A broken row: the stop is left out of the trip
+                    if (StopIds.size() > Times.size()) {
+                        StopIds.remove(StopIds.size() - 1);
+                    }
+                }
+            }
+            cursor.close();
+            return true;
+        } catch (Exception e) {
+            log(e.toString());
+            return false;
+        }
+    }
+
+    private static void AddPlannerTrip(TimetableBuilder Builder, String TripId, String[] Trip, HashMap<String, String> LineNames, String[] Dates, List<Set<String>> Services, List<String> StopIds, List<int[]> Times) {
+        if (Trip == null || Times.size() < 2) {
+            return;
+        }
+        int Count = Times.size();
+        String[] Stops = StopIds.toArray(new String[0]);
+        int[] Arrival = new int[Count];
+        int[] Departure = new int[Count];
+        int[] Sequence = new int[Count];
+        for (int i = 0; i < Count; i++) {
+            Arrival[i] = Times.get(i)[0];
+            Departure[i] = Times.get(i)[1];
+            Sequence[i] = Times.get(i)[2];
+        }
+
+        String Line = LineNames.get(Trip[0]);
+        if (Line == null) {
+            Line = Trip[0];
+        }
+        String Headsign = Trip[2] == null ? "" : Trip[2];
+        // The headsign starts with the line number ("21 Baromfifeldolgozó")
+        if (Headsign.startsWith(Line + " ")) {
+            Headsign = Headsign.substring(Line.length() + 1);
+        }
+
+        for (int d = 0; d < Dates.length; d++) {
+            if (!Services.get(d).contains(Trip[1])) {
+                continue;
+            }
+            // Previous day: only the trips still running after midnight
+            if (d == 0 && Arrival[Count - 1] < 86400) {
+                continue;
+            }
+            Builder.AddTrip(TripId, Trip[0], Line, Headsign, Dates[d], Stops, Arrival, Departure, Sequence);
+        }
+    }
+
+    // Shape of a trip for the map: {latitude, longitude} points in order
+    public List<double[]> GetTripShape(String TripId) {
+        List<double[]> Points = new ArrayList<>();
+        try {
+            Cursor cursor = Sld.rawQuery("SELECT s.shape_pt_lat, s.shape_pt_lon FROM shapes AS s INNER JOIN trips AS t ON t.shape_id = s.shape_id WHERE t.trip_id = ? ORDER BY s.shape_pt_sequence;", new String[]{TripId});
+            while (cursor.moveToNext()) {
+                Points.add(new double[]{cursor.getDouble(0), cursor.getDouble(1)});
+            }
+            cursor.close();
+        } catch (Exception e) {
+            log(e.toString());
+        }
+        return Points;
+    }
+
     public String GetBusNameByStop(String TripId, String StopId) {
         try
         {
             String ret = null;
-            Cursor cursor = Sld.rawQuery("SELECT substr(t.stop_headsign, length(r.route_short_name)+2) FROM stop_times AS t INNER JOIN trips AS tr ON t.trip_id = tr.trip_id INNER JOIN routes AS r ON r.route_id = tr.route_id WHERE t.trip_id = '" + TripId + "' AND t.stop_id = '" + StopId + "';", null);
+            Cursor cursor = Sld.rawQuery("SELECT CASE WHEN substr(t.stop_headsign, 1, length(r.route_short_name) + 1) = r.route_short_name || ' ' THEN substr(t.stop_headsign, length(r.route_short_name) + 2) ELSE t.stop_headsign END FROM stop_times AS t INNER JOIN trips AS tr ON t.trip_id = tr.trip_id INNER JOIN routes AS r ON r.route_id = tr.route_id WHERE t.trip_id = '" + TripId + "' AND t.stop_id = '" + StopId + "';", null);
             while(cursor.moveToNext()) {
                 ret = cursor.getString(0);
                 if (ret.isEmpty()) {

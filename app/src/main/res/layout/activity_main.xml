@@ -38,6 +38,17 @@
             app:menu="@menu/main_activity_menu" />
     </com.google.android.material.appbar.AppBarLayout>
 
+    <!-- Route planner: replaces the search bar while it is open (position set in UpdatePanelLayout) -->
+    <include
+        layout="@layout/route_planner_bar"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="12dp"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
 
 
     <com.google.android.material.search.SearchView
@@ -84,16 +95,31 @@
         app:srcCompat="@drawable/bus" />
 
     <com.google.android.material.floatingactionbutton.FloatingActionButton
+        android:id="@+id/RoutePlannerButton"
+        style="?attr/floatingActionButtonSecondaryStyle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="20dp"
+        android:layout_marginBottom="16dp"
+        android:clickable="true"
+        android:contentDescription="@string/RoutePlanner"
+        android:focusable="true"
+        app:layout_constraintBottom_toTopOf="@id/ShowScheduleButton"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:srcCompat="@drawable/ic_route_planner" />
+
+    <com.google.android.material.floatingactionbutton.FloatingActionButton
         android:id="@+id/PosButton"
         style="?attr/floatingActionButtonSurfaceStyle"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginEnd="20dp"
-        android:layout_marginBottom="80dp"
+        android:layout_marginBottom="16dp"
         android:clickable="true"
         android:contentDescription="@string/Gps"
         android:focusable="true"
-        app:layout_constraintBottom_toBottomOf="@id/ShowScheduleButton"
+        app:layout_constraintBottom_toTopOf="@id/RoutePlannerButton"
+        app:layout_goneMarginBottom="16dp"
         app:layout_constraintEnd_toEndOf="parent"
         app:srcCompat="@drawable/gps" />
 

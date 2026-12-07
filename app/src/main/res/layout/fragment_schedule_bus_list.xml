@@ -6,28 +6,48 @@
     tools:context=".ScheduleFragment.ScheduleBusListFragment"
     android:orientation="vertical">
 
-    <TextView
-        android:id="@+id/textView3"
+    <!-- Title and the stop, the share button at the end -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginStart="24dp"
         android:layout_marginTop="28dp"
-        android:layout_marginEnd="24dp"
-        android:text="@string/Schedule"
-        android:textAppearance="@style/TextAppearance.BetterTuke.ScreenTitle" />
-
-    <TextView
-        android:id="@+id/ScheduleTargetText"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="24dp"
-        android:layout_marginTop="2dp"
-        android:layout_marginEnd="24dp"
         android:layout_marginBottom="12dp"
-        android:ellipsize="end"
-        android:maxLines="2"
-        android:text="@string/AllLines"
-        android:textAppearance="@style/TextAppearance.BetterTuke.Supporting" />
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="24dp"
+        android:paddingEnd="16dp">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/textView3"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/Schedule"
+                android:textAppearance="@style/TextAppearance.BetterTuke.ScreenTitle" />
+
+            <TextView
+                android:id="@+id/ScheduleTargetText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:text="@string/AllLines"
+                android:textAppearance="@style/TextAppearance.BetterTuke.Supporting" />
+        </LinearLayout>
+
+        <ImageView
+            android:id="@+id/ScheduleListShareButton"
+            style="@style/Widget.BetterTuke.HeaderAction"
+            android:layout_marginStart="12dp"
+            android:contentDescription="@string/Share"
+            android:src="@drawable/ic_share" />
+    </LinearLayout>
 
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/ScheduleBusLineRec"

@@ -23,12 +23,13 @@
             android:layout_weight="1"
             android:orientation="vertical">
 
+            <!-- At most 2 lines, as high as the two rows of the buttons (the long names fit) -->
             <TextView
                 android:id="@+id/BusStopName"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
-                android:maxLines="1"
+                android:maxLines="2"
                 android:text=""
                 android:textAppearance="@style/TextAppearance.BetterTuke.SheetTitle" />
 
@@ -41,24 +42,60 @@
                 android:textAppearance="@style/TextAppearance.BetterTuke.Supporting" />
         </LinearLayout>
 
-        <ImageView
-            android:id="@+id/StopDateTimeButton"
-            style="@style/Widget.BetterTuke.HeaderAction"
+        <!-- Actions 3 + 2 at the end, so the name keeps most of the width; the second row is
+             aligned to the end of the sheet -->
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
             android:layout_marginStart="12dp"
-            android:contentDescription="@string/SelectDate"
-            android:src="@drawable/date" />
+            android:orientation="vertical">
 
-        <ImageView
-            android:id="@+id/StopFavoriteButton"
-            style="@style/Widget.BetterTuke.HeaderAction"
-            android:contentDescription="@string/FavoriteButton"
-            android:src="@drawable/favicon_01" />
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
 
-        <ImageView
-            android:id="@+id/StopScheduleButton"
-            style="@style/Widget.BetterTuke.HeaderAction"
-            android:contentDescription="@string/Schedule"
-            android:src="@drawable/bus_stop" />
+                <ImageView
+                    android:id="@+id/StopRouteButton"
+                    style="@style/Widget.BetterTuke.HeaderAction"
+                    android:layout_marginStart="0dp"
+                    android:contentDescription="@string/RoutePlanner"
+                    android:src="@drawable/ic_route_planner" />
+
+                <ImageView
+                    android:id="@+id/StopDateTimeButton"
+                    style="@style/Widget.BetterTuke.HeaderAction"
+                    android:contentDescription="@string/SelectDate"
+                    android:src="@drawable/date" />
+
+                <ImageView
+                    android:id="@+id/StopShareButton"
+                    style="@style/Widget.BetterTuke.HeaderAction"
+                    android:contentDescription="@string/Share"
+                    android:src="@drawable/ic_share" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="end"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:id="@+id/StopFavoriteButton"
+                    style="@style/Widget.BetterTuke.HeaderAction"
+                    android:layout_marginStart="0dp"
+                    android:contentDescription="@string/FavoriteButton"
+                    android:src="@drawable/favicon_01" />
+
+                <ImageView
+                    android:id="@+id/StopScheduleButton"
+                    style="@style/Widget.BetterTuke.HeaderAction"
+                    android:contentDescription="@string/Schedule"
+                    android:src="@drawable/bus_stop" />
+            </LinearLayout>
+        </LinearLayout>
 
     </LinearLayout>
 

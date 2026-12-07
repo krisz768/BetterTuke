@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Before Android 8 (no adaptive icons): the same in a circle -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="oval">
+            <solid android:color="@color/stop_shortcut_icon_background" />
+        </shape>
+    </item>
+    <item android:drawable="@drawable/place_shortcut_icon_foreground" />
+</layer-list>
