@@ -157,7 +157,23 @@ public class Switchfragment extends Fragment {
         return view;
     }
 
+    // Runs on a background thread started in onCreateView, so the view may not be there yet: it
+    // tries again every second. If the screen was closed meanwhile, the view never comes: it gives
+    // up after 10 tries. (It called itself forever before: StackOverflowError after a few hours.)
     private void SetupStopList () {
+        for (int i = 0; i < 10; i++) {
+            if (TrySetupStopList()) {
+                return;
+            }
+            try {
+                Thread.sleep(1000);
+            } catch (InterruptedException e) {
+                return;
+            }
+        }
+    }
+
+    private boolean TrySetupStopList () {
         Context ctx = getContext();
         View view = getView();
         Activity activity = getActivity();
@@ -218,14 +234,9 @@ public class Switchfragment extends Fragment {
                     //StopSelectorRec.setNestedScrollingEnabled(false);
                 }
             });
-        } else {
-            try {
-                Thread.sleep(1000);
-                SetupStopList();
-            } catch (Exception ignored) {
-
-            }
+            return true;
         }
+        return false;
     }
 
     // The platform chosen now (the share link of SwitchActivity)

@@ -10,7 +10,7 @@ android {
         applicationId = "hu.krisz768.bettertuke"
         minSdk = 24
         targetSdk = 37
-        versionCode = 101
+        versionCode = 102
         versionName = "3.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
