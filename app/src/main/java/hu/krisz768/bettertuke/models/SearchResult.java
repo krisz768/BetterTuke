@@ -29,6 +29,16 @@ public class SearchResult implements Serializable {
         Stop,
         FavStop,
         Line,
-        Map
+        Map,
+        // Route planner place picker: the GPS position
+        MyLocation,
+        // Route planner place picker: choose a stop or a point on the map
+        PickOnMap,
+        // Address found by the geocoder (data: AddressSearch.AddressResult)
+        Address,
+        // Section label inside the results (text: SearchText)
+        Label,
+        // Favorite place of the map (data: UserDatabase.FavoritePlace): route planning to it
+        FavPlace
     }
 }

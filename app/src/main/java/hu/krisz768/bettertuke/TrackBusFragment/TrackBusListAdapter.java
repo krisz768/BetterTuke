@@ -238,6 +238,13 @@ public class TrackBusListAdapter extends RecyclerView.Adapter<RecyclerView.ViewH
                             }
                         }
                     }
+
+                    // No delay from the feed yet (before the bus reaches its second stop): only a
+                    // lower estimate, not shown as a confirmed "on time"
+                    if (BusPosition.isDelayEstimated()) {
+                        Delay.setText(String.format("~%s", Delay.getText()));
+                        Delay.setTextColor(Time.getTextColors());
+                    }
                 } else {
                     Delay.setText("");
                 }

@@ -35,6 +35,9 @@ public class ScheduleBusListFragment extends Fragment {
     // Line shown in the detail pane (two-pane mode), highlighted in the list
     private String mSelectedLine;
     private boolean mScrollToSelectedLine = false;
+    // The share button of the title: hidden while a line is shown next to the list (two panes), so
+    // only the button of the shown schedule is there (web: schedule-line-list shareShown)
+    private boolean mShareShown = true;
 
     public ScheduleBusListFragment() {
 
@@ -64,6 +67,14 @@ public class ScheduleBusListFragment extends Fragment {
         if(getContext() == null) {
             return view;
         }
+
+        View ShareButton = view.findViewById(R.id.ScheduleListShareButton);
+        ShareButton.setOnClickListener(v -> {
+            if (getActivity() instanceof ScheduleActivity) {
+                ((ScheduleActivity) getActivity()).ShareSchedule(null, null, null);
+            }
+        });
+        ShareButton.setVisibility(mShareShown ? View.VISIBLE : View.INVISIBLE);
 
         NewGTFSDatabase NDm = new NewGTFSDatabase(getContext());
         BusNum[] busNums;
@@ -154,6 +165,15 @@ public class ScheduleBusListFragment extends Fragment {
         mSelectedLine = Line;
         if (mRecyclerView != null && mRecyclerView.getAdapter() != null) {
             mRecyclerView.getAdapter().notifyItemRangeChanged(0, mRecyclerView.getAdapter().getItemCount());
+        }
+    }
+
+    // Invisible, not gone: the texts of the title don't move
+    public void SetShareShown(boolean Shown) {
+        mShareShown = Shown;
+        View view = getView();
+        if (view != null) {
+            view.findViewById(R.id.ScheduleListShareButton).setVisibility(Shown ? View.VISIBLE : View.INVISIBLE);
         }
     }
 

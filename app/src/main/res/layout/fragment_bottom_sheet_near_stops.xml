@@ -1,46 +1,72 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     tools:context=".IncomingBusFragment.BottomSheetIncomingBusFragment"
-    android:layout_marginTop="15dp"
+    android:layout_marginTop="16dp"
     android:orientation="vertical">
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="50dp"
+        android:layout_height="wrap_content"
+        android:minHeight="52dp"
         android:layout_weight="0"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="24dp"
+        android:paddingEnd="16dp">
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
         android:orientation="vertical">
 
+        <!-- At most 2 lines ("Haltestellen in der Nähe:" next to the three buttons) -->
         <TextView
             android:id="@+id/NearStopTitle"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginStart="20dp"
-            android:layout_weight="0"
-            android:gravity="start|center"
+            android:ellipsize="end"
+            android:maxLines="2"
             android:text="@string/NearStops"
-            android:textSize="20sp"
-            app:autoSizeMaxTextSize="20sp"
-            app:autoSizeTextType="uniform" />
+            android:textAppearance="@style/TextAppearance.BetterTuke.SheetTitle" />
 
         <TextView
             android:id="@+id/NearStopLocationText"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginStart="20dp"
-            android:layout_weight="0"
-            android:gravity="start|center"
-            app:autoSizeMaxTextSize="15sp"
-            app:autoSizeTextType="uniform" />
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textAppearance="@style/TextAppearance.BetterTuke.Supporting" />
+    </LinearLayout>
+
+        <ImageView
+            android:id="@+id/NearStopFavoriteButton"
+            style="@style/Widget.BetterTuke.HeaderAction"
+            android:layout_marginStart="12dp"
+            android:contentDescription="@string/FavoriteButton"
+            android:src="@drawable/favicon_01" />
+
+        <ImageView
+            android:id="@+id/NearStopRouteButton"
+            style="@style/Widget.BetterTuke.HeaderAction"
+            android:contentDescription="@string/RoutePlanner"
+            android:src="@drawable/ic_route_planner" />
+
+        <ImageView
+            android:id="@+id/NearStopShareButton"
+            style="@style/Widget.BetterTuke.HeaderAction"
+            android:contentDescription="@string/Share"
+            android:src="@drawable/ic_share" />
     </LinearLayout>
 
     <View
         android:id="@+id/divider5"
         android:layout_width="match_parent"
         android:layout_height="1dp"
+        android:layout_marginTop="8dp"
         android:background="?android:attr/listDivider" />
 
     <androidx.fragment.app.FragmentContainerView

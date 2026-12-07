@@ -17,12 +17,16 @@ import java.util.Calendar;
 import java.net.URL;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 
-import hu.krisz768.bettertuke.Database.BusLine;
+import hu.krisz768.bettertuke.Database.LineInfoRouteInfo;
 import hu.krisz768.bettertuke.Database.LineInfoTravelTime;
 import hu.krisz768.bettertuke.NewGTFS.NewGTFSDatabase;
+import hu.krisz768.bettertuke.RoutePlanner.RealtimeData;
 import hu.krisz768.bettertuke.api_interface.models.ActiveBusTypeRespModel;
 import hu.krisz768.bettertuke.api_interface.models.BusPositionRespModel;
 import hu.krisz768.bettertuke.api_interface.models.IncomingBusRespModel;
@@ -37,6 +41,25 @@ public class GTFSRProvider {
 
     private static GtfsRealtime.FeedMessage OnlineData;
     private static GtfsRealtime.FeedMessage OnlineDataUpdates;
+
+    private static final Object DelayLock = new Object();
+    // Trip id -> the delay (seconds) the feed sent last. Kept while the trip is in the position
+    // feed: now and then a running trip is missing from one download of the trip updates.
+    private static HashMap<String, Integer> FeedDelays = new HashMap<>();
+    // Trip id -> the estimated delay (seconds) of a running trip the feed has no delay for yet,
+    // see GetTripDelay
+    private static final HashMap<String, Integer> EstimatedDelays = new HashMap<>();
+
+    // Delay of a running trip and whether it is only an estimate (the feed has no delay for it)
+    private static final class TripDelay {
+        final int Seconds;
+        final boolean Estimated;
+
+        TripDelay(int Seconds, boolean Estimated) {
+            this.Seconds = Seconds;
+            this.Estimated = Estimated;
+        }
+    }
 
     public GTFSRProvider(Context ctx) {
         this.ctx = ctx;
@@ -53,10 +76,14 @@ public class GTFSRProvider {
         Thread thr = new Thread(() -> {
             try {
                 URL url = new URL(Link);
-                OnlineData = GtfsRealtime.FeedMessage.parseFrom(url.openStream());
+                GtfsRealtime.FeedMessage Positions = GtfsRealtime.FeedMessage.parseFrom(url.openStream());
 
                 URL url2 = new URL(Link2);
-                OnlineDataUpdates = GtfsRealtime.FeedMessage.parseFrom(url2.openStream());
+                GtfsRealtime.FeedMessage Updates = GtfsRealtime.FeedMessage.parseFrom(url2.openStream());
+
+                UpdateDelayCache(Positions, Updates);
+                OnlineData = Positions;
+                OnlineDataUpdates = Updates;
 
                 LastUpdate = Calendar.getInstance();
             } catch (Exception e) {
@@ -76,32 +103,31 @@ public class GTFSRProvider {
     public TrackBusRespModel getBusLocation(String LineId) {
         UpdateData();
 
-        if (OnlineData == null || OnlineDataUpdates == null) {
+        GtfsRealtime.FeedMessage Positions = OnlineData;
+        GtfsRealtime.FeedMessage Updates = OnlineDataUpdates;
+        if (Positions == null || Updates == null) {
             return null;
         }
 
         GtfsRealtime.FeedEntity entityUpdate = null;
-        for (GtfsRealtime.FeedEntity entity : OnlineDataUpdates.getEntityList()) {
+        for (GtfsRealtime.FeedEntity entity : Updates.getEntityList()) {
             if (entity.getTripUpdate().getTrip().getTripId().equals(LineId)) {
                 entityUpdate = entity;
             }
         }
 
-        int DelayMin = 0;
-        int DelaySec = 0;
         Date PositionDate = new Date();
 
         if (entityUpdate != null) {
-            DelayMin = entityUpdate.getTripUpdate().getDelay() / 60;
-            DelaySec = entityUpdate.getTripUpdate().getDelay() % 60;
             PositionDate = new Date(entityUpdate.getTripUpdate().getTimestamp()*1000);
         }
 
-        for (GtfsRealtime.FeedEntity entity : OnlineData.getEntityList()) {
+        for (GtfsRealtime.FeedEntity entity : Positions.getEntityList()) {
             if (entity.getVehicle().getTrip().getTripId().equals(LineId)) {
                 NewGTFSDatabase Ngd = new NewGTFSDatabase(ctx);
+                TripDelay Delay = GetTripDelay(entity.getVehicle(), null, Ngd);
                 String NewBusName = Ngd.GetBusNameByStop(LineId, entity.getVehicle().getStopId());
-                return new TrackBusRespModel(entity.getVehicle().getVehicle().getLicensePlate().split("#")[0].replace("-",""), entity.getVehicle().getCurrentStopSequence(), entity.getVehicle().getStopId(), entity.getVehicle().getCurrentStatus() == GtfsRealtime.VehiclePosition.VehicleStopStatus.STOPPED_AT, entity.getVehicle().getPosition().getLongitude(), entity.getVehicle().getPosition().getLatitude(), DelayMin, DelaySec, PositionDate, round(entity.getVehicle().getPosition().getSpeed()*3.6F), NewBusName);
+                return new TrackBusRespModel(entity.getVehicle().getVehicle().getLicensePlate().split("#")[0].replace("-",""), entity.getVehicle().getCurrentStopSequence(), entity.getVehicle().getStopId(), entity.getVehicle().getCurrentStatus() == GtfsRealtime.VehiclePosition.VehicleStopStatus.STOPPED_AT, entity.getVehicle().getPosition().getLongitude(), entity.getVehicle().getPosition().getLatitude(), Delay.Seconds / 60, Delay.Seconds % 60, Delay.Estimated, PositionDate, round(entity.getVehicle().getPosition().getSpeed()*3.6F), NewBusName);
             }
         }
 
@@ -140,7 +166,8 @@ public class GTFSRProvider {
     public IncomingBusRespModel[] getNextIncomingBuses(String StopId, String SDate,  String STime) {
         UpdateData();
 
-        if (OnlineData == null || OnlineDataUpdates == null) {
+        GtfsRealtime.FeedMessage Positions = OnlineData;
+        if (Positions == null || OnlineDataUpdates == null) {
             return null;
         }
 
@@ -150,35 +177,38 @@ public class GTFSRProvider {
 
 
         for (IncomingBusRespModel Bus : BusList) {
-            GtfsRealtime.FeedEntity entityOriginal = null;
-            for (GtfsRealtime.FeedEntity entity : OnlineData.getEntityList()) {
+            GtfsRealtime.VehiclePosition Vehicle = null;
+            for (GtfsRealtime.FeedEntity entity : Positions.getEntityList()) {
                 if (entity.getVehicle().getTrip().getTripId().equals((Bus.getLineId()))) {
-                    entityOriginal = entity;
+                    Vehicle = entity.getVehicle();
                 }
             }
+            if (Vehicle == null) {
+                continue;
+            }
 
-            for (GtfsRealtime.FeedEntity entity : OnlineDataUpdates.getEntityList()) {
-                if (entity.getTripUpdate().getTrip().getTripId().equals(Bus.getLineId())) {
-                    Bus.setDelay(entity.getTripUpdate().getDelay() / 60);
-                    if (entityOriginal == null)
-                        continue;
-                    if (entityOriginal.getVehicle().getStopId().equals(StopId) && entityOriginal.getVehicle().getCurrentStatus() == GtfsRealtime.VehiclePosition.VehicleStopStatus.STOPPED_AT) {
-                        Bus.setAtStop();
-                    }
+            LineInfoTravelTime[] Stops = NDm.GetBusLineTravelTimeById(Bus.getLineId());
+            Bus.setDelay(GetTripDelay(Vehicle, Stops, NDm).Seconds / 60);
 
-                    BusLine LineInfo = BusLine.BusLinesByLineId(Bus.getLineId(), false, new Date(),ctx);
-                    for (LineInfoTravelTime Litt : LineInfo.getStops()) {
-                        if (Litt.getStopId().equals(StopId)){
-                            if ( (Litt.getOrder() < entityOriginal.getVehicle().getCurrentStopSequence()) || ((Litt.getOrder() == entityOriginal.getVehicle().getCurrentStopSequence()) && entityOriginal.getVehicle().getCurrentStatus() == GtfsRealtime.VehiclePosition.VehicleStopStatus.IN_TRANSIT_TO)) {
-                                RemovableBusList.add(Bus);
-                            }
-                        }
-                    }
+            boolean StoppedAt = Vehicle.getCurrentStatus() == GtfsRealtime.VehiclePosition.VehicleStopStatus.STOPPED_AT;
+            if (Vehicle.getStopId().equals(StopId) && StoppedAt) {
+                Bus.setAtStop();
+            }
+
+            if (Stops == null) {
+                continue;
+            }
+            // Passed the stop. With any status other than STOPPED_AT Tüke sends the stop the bus
+            // has just left.
+            for (LineInfoTravelTime Litt : Stops) {
+                if (Litt.getStopId().equals(StopId) && (Litt.getOrder() < Vehicle.getCurrentStopSequence() || (Litt.getOrder() == Vehicle.getCurrentStopSequence() && !StoppedAt))) {
+                    RemovableBusList.add(Bus);
+                    break;
                 }
             }
         }
 
-        for (GtfsRealtime.FeedEntity entity : OnlineData.getEntityList()) {
+        for (GtfsRealtime.FeedEntity entity : Positions.getEntityList()) {
             boolean Found = false;
 
             for (IncomingBusRespModel Bus : BusList) {
@@ -188,17 +218,17 @@ public class GTFSRProvider {
             }
 
             if (!Found) {
-                if (NDm.IsStopInBusRoute(entity.getVehicle().getTrip().getTripId(), StopId)) {
-                    GtfsRealtime.FeedEntity entityUpdate = null;
-                    for (GtfsRealtime.FeedEntity entity1 : OnlineDataUpdates.getEntityList()) {
-                        if (entity1.getTripUpdate().getTrip().getTripId().equals((entity.getVehicle().getTrip().getTripId()))) {
-                            entityUpdate= entity1;
-                        }
+                String TripId = entity.getVehicle().getTrip().getTripId();
+                if (NDm.IsStopInBusRoute(TripId, StopId)) {
+                    LineInfoTravelTime[] Stops = NDm.GetBusLineTravelTimeById(TripId);
+                    if (Stops == null) {
+                        continue;
                     }
+                    TripDelay Delay = null;
 
-                    BusLine LineInfo = BusLine.BusLinesByLineId(entity.getVehicle().getTrip().getTripId(), false, new Date(),ctx);
-
-                    for (LineInfoTravelTime Litt : LineInfo.getStops()) {
+                    // The last stop is left out: the trip ends there, see GetOfflineDepartureTimes
+                    for (int i = 0; i < Stops.length - 1; i++) {
+                        LineInfoTravelTime Litt = Stops[i];
                         if (Litt.getStopId().equals(StopId)){
                             if ( (Litt.getOrder() > entity.getVehicle().getCurrentStopSequence()) || ((Litt.getOrder() == entity.getVehicle().getCurrentStopSequence()) && entity.getVehicle().getCurrentStatus() == GtfsRealtime.VehiclePosition.VehicleStopStatus.STOPPED_AT)) {
                                 Calendar ArriveTime = (Calendar) Calendar.getInstance();
@@ -206,9 +236,10 @@ public class GTFSRProvider {
                                 ArriveTime.set(Calendar.HOUR_OF_DAY, Integer.parseInt(TimeParts[0]));
                                 ArriveTime.set(Calendar.MINUTE, Integer.parseInt(TimeParts[1]));
 
-                                if (entityUpdate != null) {
-                                    ArriveTime.add(Calendar.MINUTE, entityUpdate.getTripUpdate().getDelay()/60);
+                                if (Delay == null) {
+                                    Delay = GetTripDelay(entity.getVehicle(), Stops, NDm);
                                 }
+                                ArriveTime.add(Calendar.MINUTE, Delay.Seconds / 60);
 
                                 Calendar CompareTime = (Calendar) Calendar.getInstance();
                                 String[] CompareTimeParts = STime.split(":");
@@ -220,7 +251,10 @@ public class GTFSRProvider {
                                 int RemainingMin = (int) (diff / 1000) / 60;
 
                                 if (RemainingMin >= 0 && RemainingMin < 91) {
-                                    BusList.add(new IncomingBusRespModel(LineInfo.getRouteInfo().getLineNum(), LineInfo.getRouteInfo().getLineName(), ArriveTime.getTime(), entity.getVehicle().getTrip().getTripId(), RemainingMin, (Litt.getOrder() == entity.getVehicle().getCurrentStopSequence()) && entity.getVehicle().getCurrentStatus() == GtfsRealtime.VehiclePosition.VehicleStopStatus.STOPPED_AT, StopId));
+                                    LineInfoRouteInfo RouteInfo = NDm.GetBusLineRouteInfoById(TripId);
+                                    if (RouteInfo != null) {
+                                        BusList.add(new IncomingBusRespModel(RouteInfo.getLineNum(), RouteInfo.getLineName(), ArriveTime.getTime(), TripId, RemainingMin, (Litt.getOrder() == entity.getVehicle().getCurrentStopSequence()) && entity.getVehicle().getCurrentStatus() == GtfsRealtime.VehiclePosition.VehicleStopStatus.STOPPED_AT, StopId));
+                                    }
                                 }
                             }
                         }
@@ -240,6 +274,144 @@ public class GTFSRProvider {
         IncomingBusRespModel[] ret = new IncomingBusRespModel[BusList.size()];
         BusList.toArray(ret);
         return ret;
+    }
+
+    // Live state of all running trips for the journey planner, null without live data.
+    // Blocks on the download, call it on a background thread.
+    @Nullable
+    public RealtimeData GetRealtimeData() {
+        UpdateData();
+
+        GtfsRealtime.FeedMessage Positions = OnlineData;
+        GtfsRealtime.FeedMessage Updates = OnlineDataUpdates;
+        if (Positions == null || Updates == null) {
+            return null;
+        }
+        RealtimeData Data = RealtimeData.FromFeeds(Positions, Updates);
+        // A trip missing from this download of the updates: the delay the feed sent last for it.
+        // Trips that never had one keep Delay == null, the planner estimates those itself.
+        synchronized (DelayLock) {
+            for (RealtimeData.TripState State : Data.GetTrips()) {
+                if (State.Delay == null) {
+                    State.Delay = FeedDelays.get(State.TripId);
+                }
+            }
+        }
+        return Data;
+    }
+
+    // Tüke sends the trip update (the delay) of a trip only once the bus has reached its second or
+    // third stop, until then the trip looked on time even when the bus was still waiting at the
+    // first stop well after its departure time. Without a delay from the feed it is estimated
+    // like the route planner does (Timetable.Trip.WithRealtime): the bus can't leave the stop it
+    // is at and can't reach the stop it is heading to earlier than now, so the delay is at least
+    // the time since the scheduled time of that stop. The largest estimate is kept for the trip
+    // (the bus left the first stop late: still late on the way to the next one).
+    // Stops: the stop times of the trip, null to look them up when needed.
+    private TripDelay GetTripDelay(GtfsRealtime.VehiclePosition Vehicle, @Nullable LineInfoTravelTime[] Stops, NewGTFSDatabase Ngd) {
+        String TripId = Vehicle.getTrip().getTripId();
+        int Estimate = 0;
+        synchronized (DelayLock) {
+            Integer Known = FeedDelays.get(TripId);
+            if (Known != null) {
+                return new TripDelay(Known, false);
+            }
+            Integer Previous = EstimatedDelays.get(TripId);
+            if (Previous != null) {
+                Estimate = Previous;
+            }
+        }
+
+        if (Stops == null) {
+            Stops = Ngd.GetBusLineTravelTimeById(TripId);
+        }
+        if (Stops != null && Vehicle.hasCurrentStopSequence()) {
+            int Position = -1;
+            for (int i = 0; i < Stops.length; i++) {
+                if (Stops[i].getOrder() >= Vehicle.getCurrentStopSequence()) {
+                    Position = i;
+                    break;
+                }
+            }
+            if (Position >= 0) {
+                // With any status other than STOPPED_AT the bus has left the stop (Tüke)
+                int Next = Vehicle.getCurrentStatus() == GtfsRealtime.VehiclePosition.VehicleStopStatus.STOPPED_AT ? Position : Position + 1;
+                if (Next < Stops.length) {
+                    // arrival_time == departure_time in the Tüke timetable
+                    long Scheduled = ScheduledEpochSeconds(Vehicle.getTrip().getStartDate(), Stops[Next].getArriveTime());
+                    if (Scheduled > 0) {
+                        Estimate = (int) Math.max(Estimate, FeedEpochSeconds() - Scheduled);
+                    }
+                }
+            }
+        }
+
+        synchronized (DelayLock) {
+            EstimatedDelays.put(TripId, Estimate);
+        }
+        return new TripDelay(Estimate, true);
+    }
+
+    // Called with every new download, before it is used
+    private static void UpdateDelayCache(GtfsRealtime.FeedMessage Positions, GtfsRealtime.FeedMessage Updates) {
+        HashSet<String> Running = new HashSet<>();
+        for (GtfsRealtime.FeedEntity Entity : Positions.getEntityList()) {
+            Running.add(Entity.getVehicle().getTrip().getTripId());
+        }
+
+        HashMap<String, Integer> Delays = new HashMap<>();
+        for (GtfsRealtime.FeedEntity Entity : Updates.getEntityList()) {
+            if (Entity.hasTripUpdate() && Entity.getTripUpdate().hasDelay()) {
+                Delays.put(Entity.getTripUpdate().getTrip().getTripId(), Entity.getTripUpdate().getDelay());
+            }
+        }
+
+        synchronized (DelayLock) {
+            for (String TripId : Running) {
+                Integer Last = FeedDelays.get(TripId);
+                if (Last != null && !Delays.containsKey(TripId)) {
+                    Delays.put(TripId, Last);
+                }
+            }
+            FeedDelays = Delays;
+            // Finished trips and the ones that have a delay from the feed now
+            EstimatedDelays.keySet().retainAll(Running);
+            EstimatedDelays.keySet().removeAll(Delays.keySet());
+        }
+    }
+
+    // "Now" of the live data, epoch seconds
+    private static long FeedEpochSeconds() {
+        GtfsRealtime.FeedMessage Positions = OnlineData;
+        if (Positions != null && Positions.getHeader().getTimestamp() > 0) {
+            return Positions.getHeader().getTimestamp();
+        }
+        return System.currentTimeMillis() / 1000L;
+    }
+
+    // ServiceDate: yyyyMMdd (today when empty), Time: GTFS time (can be over 24:00:00).
+    // Epoch seconds, -1 if it can't be parsed.
+    private static long ScheduledEpochSeconds(String ServiceDate, String Time) {
+        try {
+            Calendar Noon = Calendar.getInstance();
+            if (ServiceDate != null && ServiceDate.length() == 8) {
+                Noon.setTime(Objects.requireNonNull(new SimpleDateFormat("yyyyMMdd", Locale.US).parse(ServiceDate)));
+            } else {
+                Noon.setTimeInMillis(FeedEpochSeconds() * 1000L);
+            }
+            // GTFS times are counted from noon minus 12 hours (the same as midnight, except on
+            // the days of the clock change)
+            Noon.set(Calendar.HOUR_OF_DAY, 12);
+            Noon.set(Calendar.MINUTE, 0);
+            Noon.set(Calendar.SECOND, 0);
+            Noon.set(Calendar.MILLISECOND, 0);
+
+            String[] Parts = Time.split(":");
+            int Seconds = Integer.parseInt(Parts[0].trim()) * 3600 + Integer.parseInt(Parts[1]) * 60 + (Parts.length > 2 ? Integer.parseInt(Parts[2]) : 0);
+            return Noon.getTimeInMillis() / 1000L - 12 * 3600 + Seconds;
+        } catch (Exception e) {
+            return -1;
+        }
     }
 
     @Nullable

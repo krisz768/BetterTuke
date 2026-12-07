@@ -14,6 +14,7 @@ import android.view.ViewGroup;
 import android.widget.TextView;
 
 import hu.krisz768.bettertuke.ActiveBusActivity;
+import hu.krisz768.bettertuke.HelperProvider;
 import hu.krisz768.bettertuke.R;
 import hu.krisz768.bettertuke.api_interface.models.ActiveBusTypeRespModel;
 
@@ -53,6 +54,13 @@ public class BusTypeRouteListFragment extends Fragment {
 
         Title.setText(mData.getBusTypeName());
 
+        view.findViewById(R.id.BusTypeListShareButton).setOnClickListener(v -> {
+            Activity activity = getActivity();
+            if (activity != null) {
+                ((ActiveBusActivity)activity).Share(mData.getBusTypeName());
+            }
+        });
+
         RecyclerView Recv = view.findViewById(R.id.BusTypeListRec);
 
         BusTypeRouteListAdapter Btrla = new BusTypeRouteListAdapter(mData, this);
@@ -61,6 +69,7 @@ public class BusTypeRouteListFragment extends Fragment {
         Recv.setAdapter(Btrla);
 
         SwipeRefreshLayout swipeRefreshLayout = view.findViewById(R.id.swiperefreshBusType);
+        HelperProvider.StyleSwipeRefresh(swipeRefreshLayout);
         swipeRefreshLayout.setOnRefreshListener(
                 () -> {
                     Activity activity = getActivity();

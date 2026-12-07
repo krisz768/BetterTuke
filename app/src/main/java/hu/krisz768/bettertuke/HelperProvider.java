@@ -17,6 +17,7 @@ import android.util.TypedValue;
 
 import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import com.google.android.material.color.MaterialColors;
 
@@ -352,13 +353,41 @@ public class HelperProvider {
                 ctx.getResources().getConfiguration().uiMode &
                         Configuration.UI_MODE_NIGHT_MASK;
 
+        // Buildings and the built-up ground (landscape.man_made). In the new renderer any styler
+        // on them (even a relative one) makes the ground under the buildings dark grey between
+        // zoom 16 and 17, and an absolute color gives the buildings and the ground the same
+        // color. So the light map keeps Google's own colors for them; the dark map inverts
+        // them, tinted bluish (relative stylers keep the buildings apart from the ground), the
+        // dark ground there is hardly visible.
+        String ManMade = "";
+
         if (nightModeFlags == Configuration.UI_MODE_NIGHT_YES) {
             TextStroke = -100;
+
+            ManMade = "  {\n" +
+                    "    \"featureType\": \"landscape.man_made\",\n" +
+                    "    \"elementType\": \"geometry\",\n" +
+                    "    \"stylers\": [\n" +
+                    "      {\n" +
+                    "        \"invert_lightness\": true\n" +
+                    "      },\n" +
+                    "      {\n" +
+                    "        \"hue\": \"" + PrimaryColor + "\"\n" +
+                    "      },\n" +
+                    "      {\n" +
+                    "        \"saturation\": 20\n" +
+                    "      },\n" +
+                    "      {\n" +
+                    "        \"gamma\": 1.5\n" +
+                    "      }\n" +
+                    "    ]\n" +
+                    "  },\n";
         }
 
+        // Everything in the background color except the buildings ("all" would include them)
         return "[\n" +
                 "  {\n" +
-                "    \"featureType\": \"all\",\n" +
+                "    \"featureType\": \"administrative\",\n" +
                 "    \"elementType\": \"geometry\",\n" +
                 "    \"stylers\": [\n" +
                 "      {\n" +
@@ -366,6 +395,25 @@ public class HelperProvider {
                 "      }\n" +
                 "    ]\n" +
                 "  },\n" +
+                "  {\n" +
+                "    \"featureType\": \"landscape.natural\",\n" +
+                "    \"elementType\": \"geometry\",\n" +
+                "    \"stylers\": [\n" +
+                "      {\n" +
+                "        \"color\": \"" + Surface  + "\"\n" +
+                "      }\n" +
+                "    ]\n" +
+                "  },\n" +
+                "  {\n" +
+                "    \"featureType\": \"poi\",\n" +
+                "    \"elementType\": \"geometry\",\n" +
+                "    \"stylers\": [\n" +
+                "      {\n" +
+                "        \"color\": \"" + Surface  + "\"\n" +
+                "      }\n" +
+                "    ]\n" +
+                "  },\n" +
+                ManMade +
                 "  {\n" +
                 "    \"featureType\": \"all\",\n" +
                 "    \"elementType\": \"labels.text.stroke\",\n" +
@@ -420,9 +468,21 @@ public class HelperProvider {
                 "      }\n" +
                 "    ]\n" +
                 "  },\n" +
+                // Every road like the local roads. From zoom 17 the new renderer draws the
+                // road surfaces ("road level details"), the road types (arterial, local,
+                // highway) don't apply to them.
                 "  {\n" +
                 "    \"featureType\": \"road\",\n" +
                 "    \"elementType\": \"geometry.fill\",\n" +
+                "    \"stylers\": [\n" +
+                "      {\n" +
+                "        \"color\": \"" + SecondaryContainerColor + "\"\n" +
+                "      }\n" +
+                "    ]\n" +
+                "  },\n" +
+                "  {\n" +
+                "    \"featureType\": \"road\",\n" +
+                "    \"elementType\": \"geometry.stroke\",\n" +
                 "    \"stylers\": [\n" +
                 "      {\n" +
                 "        \"color\": \"" + PrimaryColor + "\"\n" +
@@ -435,6 +495,16 @@ public class HelperProvider {
                 "    \"stylers\": [\n" +
                 "      {\n" +
                 "        \"color\": \"" + SecondaryColor + "\"\n" +
+                "      }\n" +
+                "    ]\n" +
+                "  },\n" +
+                // From zoom 17 the street names get a dark outline without it
+                "  {\n" +
+                "    \"featureType\": \"road\",\n" +
+                "    \"elementType\": \"labels.text.stroke\",\n" +
+                "    \"stylers\": [\n" +
+                "      {\n" +
+                "        \"color\": \"" + Surface + "\"\n" +
                 "      }\n" +
                 "    ]\n" +
                 "  },\n" +
@@ -599,6 +669,14 @@ public class HelperProvider {
             return oneBusAttributes;
         }
         return oneBusAttributes;
+    }
+
+    // SwipeRefreshLayout draws its spinner with fixed colors (dark arrow on a white disc), it
+    // doesn't follow the dark theme or the dynamic colors. These are the Material 3
+    // pull-to-refresh colors, read from the theme of the view (dynamic colors included).
+    public static void StyleSwipeRefresh(SwipeRefreshLayout Layout) {
+        Layout.setColorSchemeColors(MaterialColors.getColor(Layout, androidx.appcompat.R.attr.colorPrimary));
+        Layout.setProgressBackgroundColorSchemeColor(MaterialColors.getColor(Layout, com.google.android.material.R.attr.colorSurfaceContainerHigh));
     }
 
     public static String GetStopDirectionString(Context ctx, String id) {

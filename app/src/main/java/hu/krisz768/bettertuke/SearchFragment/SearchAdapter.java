@@ -4,6 +4,7 @@ import static android.view.View.GONE;
 import static android.view.View.INVISIBLE;
 
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.util.TypedValue;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -20,6 +21,7 @@ import hu.krisz768.bettertuke.Database.BusPlaces;
 import hu.krisz768.bettertuke.HelperProvider;
 import hu.krisz768.bettertuke.NewGTFS.NewGTFSDatabase;
 import hu.krisz768.bettertuke.R;
+import hu.krisz768.bettertuke.UserDatabase.UserDatabase;
 import hu.krisz768.bettertuke.models.SearchResult;
 
 public class SearchAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>{
@@ -27,6 +29,8 @@ public class SearchAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
     private final Context ctx;
     private final SearchViewFragment Callback;
     private boolean Fav;
+    // Route planner place picker: "My location" and "Choose on map" on top, no lines
+    private final boolean Picker;
 
     public static class ViewHolderStop extends RecyclerView.ViewHolder {
         private final ImageView icon;
@@ -61,6 +65,48 @@ public class SearchAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
 
 
             view.setOnClickListener(view -> Callback.OnResultClick(new SearchResult(SearchResult.SearchType.FavStop, "", StopId)));
+        }
+
+        public void setMyLocation(Context ctx, SearchViewFragment Callback) {
+            StopId = null;
+            icon.setImageResource(R.drawable.ic_route_my_location);
+            TypedValue typedValue = new TypedValue();
+            ctx.getTheme().resolveAttribute(androidx.appcompat.R.attr.colorPrimary, typedValue, true);
+            icon.setImageTintList(ColorStateList.valueOf(typedValue.resourceId != 0 ? ContextCompat.getColor(ctx, typedValue.resourceId) : typedValue.data));
+            StopName.setText(R.string.RoutePlannerMyLocation);
+            view.setOnClickListener(view -> Callback.OnResultClick(new SearchResult(SearchResult.SearchType.MyLocation, "", null)));
+        }
+
+        public void setPickOnMap(Context ctx, SearchViewFragment Callback) {
+            StopId = null;
+            icon.setImageResource(R.drawable.ic_route_pick_on_map);
+            TypedValue typedValue = new TypedValue();
+            ctx.getTheme().resolveAttribute(androidx.appcompat.R.attr.colorPrimary, typedValue, true);
+            icon.setImageTintList(ColorStateList.valueOf(typedValue.resourceId != 0 ? ContextCompat.getColor(ctx, typedValue.resourceId) : typedValue.data));
+            StopName.setText(R.string.RoutePlannerPickOnMap);
+            view.setOnClickListener(view -> Callback.OnResultClick(new SearchResult(SearchResult.SearchType.PickOnMap, "", null)));
+        }
+
+        public void setFavoritePlace(UserDatabase.FavoritePlace Place, SearchViewFragment Callback) {
+            StopId = null;
+            icon.setImageTintList(null);
+            icon.setImageBitmap(HelperProvider.getBitmap(HelperProvider.Bitmaps.LocationPin));
+            StopName.setText(Place.Label);
+            view.setOnClickListener(view -> Callback.OnResultClick(new SearchResult(SearchResult.SearchType.FavPlace, Place.Label, Place)));
+            view.setOnLongClickListener(view -> {
+                Callback.OnFavoritePlaceLongClick(Place);
+                return true;
+            });
+        }
+
+        public void setAddress(AddressSearch.AddressResult Address, Context ctx, SearchViewFragment Callback) {
+            StopId = null;
+            icon.setImageResource(R.drawable.ic_route_place);
+            TypedValue typedValue = new TypedValue();
+            ctx.getTheme().resolveAttribute(androidx.appcompat.R.attr.colorPrimary, typedValue, true);
+            icon.setImageTintList(ColorStateList.valueOf(typedValue.resourceId != 0 ? ContextCompat.getColor(ctx, typedValue.resourceId) : typedValue.data));
+            StopName.setText(Address.Label());
+            view.setOnClickListener(view -> Callback.OnResultClick(new SearchResult(SearchResult.SearchType.Address, Address.Label(), Address)));
         }
 
         public String GetStopId() {
@@ -105,11 +151,21 @@ public class SearchAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
         }
     }
 
-    public SearchAdapter(SearchResult[] Results, Context ctx, SearchViewFragment Callback) {
+    public SearchAdapter(SearchResult[] Results, Context ctx, SearchViewFragment Callback, boolean Picker) {
         this.Results = Results;
         this.ctx = ctx;
         this.Callback = Callback;
         this.Fav = true;
+        this.Picker = Picker;
+    }
+
+    // Rows before the favorites that can't be moved: the label (and "My location", "Choose on
+    // map" in the picker)
+    public int FixedRows() {
+        if (!Fav) {
+            return 0;
+        }
+        return Picker ? 3 : 1;
     }
 
     public void UpdateResults(SearchResult[] Results, boolean Fav) {
@@ -120,10 +176,14 @@ public class SearchAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
     @Override
     public int getItemViewType(int position) {
         if (Fav) {
-            if (position == 0) {
+            if (Picker && position == 0) {
+                return 4;
+            } else if (Picker && position == 1) {
+                return 8;
+            } else if (position == FixedRows() - 1) {
                 return -1;
             } else {
-                return 1;
+                return Results[position - FixedRows()].getType() == SearchResult.SearchType.FavPlace ? 7 : 1;
             }
         } else {
             switch (Results[position].getType()) {
@@ -133,6 +193,10 @@ public class SearchAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
                     return 2;
                 case Map:
                     return 3;
+                case Address:
+                    return 5;
+                case Label:
+                    return 6;
             }
         }
 
@@ -145,6 +209,10 @@ public class SearchAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
         switch (viewType) {
             case 0:
             case 1:
+            case 4:
+            case 5:
+            case 7:
+            case 8:
                 View StopView = LayoutInflater.from(viewGroup.getContext())
                         .inflate(R.layout.search_stop_recview, viewGroup, false);
 
@@ -174,7 +242,22 @@ public class SearchAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
                 ((ViewHolderStop)viewHolder).setData((BusPlaces) Results[position].getData(), Callback);
                 break;
             case 1:
-                ((ViewHolderStop)viewHolder).setFavData((String)Results[position-1].getData(), ctx, Callback);
+                ((ViewHolderStop)viewHolder).setFavData((String)Results[position - FixedRows()].getData(), ctx, Callback);
+                break;
+            case 4:
+                ((ViewHolderStop)viewHolder).setMyLocation(ctx, Callback);
+                break;
+            case 8:
+                ((ViewHolderStop)viewHolder).setPickOnMap(ctx, Callback);
+                break;
+            case 5:
+                ((ViewHolderStop)viewHolder).setAddress((AddressSearch.AddressResult) Results[position].getData(), ctx, Callback);
+                break;
+            case 6:
+                ((ViewHolderLabel)viewHolder).setData(Results[position].getSearchText());
+                break;
+            case 7:
+                ((ViewHolderStop)viewHolder).setFavoritePlace((UserDatabase.FavoritePlace) Results[position - FixedRows()].getData(), Callback);
                 break;
             case 2:
                 ((ViewHolderLine)viewHolder).setData((BusNum) Results[position].getData(), ctx, Callback);
@@ -185,7 +268,7 @@ public class SearchAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
     @Override
     public int getItemCount() {
         if (Fav) {
-            return Results.length+1;
+            return Results.length + FixedRows();
         } else {
             return Results.length;
         }

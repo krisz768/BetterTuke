@@ -1,13 +1,17 @@
 package hu.krisz768.bettertuke.NearStops;
 
+import android.app.Activity;
 import android.location.Location;
 import android.os.Bundle;
 
 import androidx.fragment.app.Fragment;
 
 import android.view.LayoutInflater;
+import android.view.Menu;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageView;
+import android.widget.PopupMenu;
 import android.widget.TextView;
 
 import com.google.android.gms.maps.model.LatLng;
@@ -21,9 +25,12 @@ import java.util.concurrent.TimeUnit;
 
 import hu.krisz768.bettertuke.Database.BusPlaces;
 import hu.krisz768.bettertuke.Database.BusStops;
+import hu.krisz768.bettertuke.HelperProvider;
 import hu.krisz768.bettertuke.MainActivity;
 import hu.krisz768.bettertuke.NewApiInterface.GTFSRProvider;
 import hu.krisz768.bettertuke.R;
+import hu.krisz768.bettertuke.RoutePlannerFragment.PlannerPlace;
+import hu.krisz768.bettertuke.ShareLinks;
 import hu.krisz768.bettertuke.UserDatabase.UserDatabase;
 import hu.krisz768.bettertuke.api_interface.models.BusPositionRespModel;
 
@@ -176,6 +183,24 @@ public class BottomSheetNearStops extends Fragment {
 
         NearStopLocationText.setText(getString(R.string.NearStopLocationText, mLatitude, mLongitude));
 
+        view.findViewById(R.id.NearStopRouteButton).setOnClickListener(v -> OnRouteClick(v, PlannerPlace.OfPoint(mLatitude, mLongitude, PointLabel(NearStopLocationText))));
+
+        // Favorite place: in the search under the favorite stops, a tap plans a route to it
+        ImageView FavoriteButton = view.findViewById(R.id.NearStopFavoriteButton);
+        UpdateFavoriteButton(FavoriteButton);
+        FavoriteButton.setOnClickListener(v -> {
+            UserDatabase Db = new UserDatabase(requireContext());
+            if (Db.IsFavoritePlace(mLatitude, mLongitude)) {
+                Db.DeleteFavoritePlace(mLatitude, mLongitude);
+            } else {
+                Db.AddFavoritePlace(mLatitude, mLongitude, PointLabel(NearStopLocationText));
+            }
+            UpdateFavoriteButton(FavoriteButton);
+        });
+
+        // The title without the colon of the header text
+        view.findViewById(R.id.NearStopShareButton).setOnClickListener(v -> ShareLinks.Share(requireContext(), getString(R.string.NearStops).replaceAll(":\\s*$", ""), ShareLinks.Near(mLatitude, mLongitude)));
+
         GetStreetName(view);
 
         GetNearestPlaces();
@@ -199,12 +224,52 @@ public class BottomSheetNearStops extends Fragment {
         StartNewUpdateThread();
     }
 
+    // Route planner from / to this point
+    private void OnRouteClick(View Anchor, PlannerPlace Place) {
+        Activity A = getActivity();
+        if (!(A instanceof MainActivity)) {
+            return;
+        }
+        MainActivity Main = (MainActivity) A;
+        PopupMenu Popup = new PopupMenu(requireContext(), Anchor);
+        Popup.getMenu().add(Menu.NONE, 1, 0, R.string.RoutePlannerFromHere);
+        Popup.getMenu().add(Menu.NONE, 2, 1, R.string.RoutePlannerToHere);
+        Popup.setOnMenuItemClickListener(item -> {
+            if (item.getItemId() == 1) {
+                Main.OpenRoutePlanner(Place, null);
+            } else {
+                Main.OpenRoutePlanner(Main.MyLocationPlace(), Place);
+            }
+            return true;
+        });
+        Popup.show();
+    }
+
+    // The address once it is known, otherwise "Point on the map"
+    private String PointLabel(TextView NearStopLocationText) {
+        String Text = NearStopLocationText.getText() != null ? NearStopLocationText.getText().toString().trim() : "";
+        if (!Text.isEmpty() && !Text.equals(getString(R.string.NearStopLocationText, mLatitude, mLongitude).trim()) && !Text.equals(mLatitude + ", " + mLongitude)) {
+            return Text;
+        }
+        return getString(R.string.RoutePlannerMapPoint);
+    }
+
+    private void UpdateFavoriteButton(ImageView FavoriteButton) {
+        boolean Favorite = getContext() != null && new UserDatabase(getContext()).IsFavoritePlace(mLatitude, mLongitude);
+        FavoriteButton.setImageBitmap(HelperProvider.getBitmap(Favorite ? HelperProvider.Bitmaps.FaviconOn : HelperProvider.Bitmaps.FaviconOff));
+    }
+
     private void GetStreetName(View view) {
         new Thread(() -> {
             MainActivity mainActivity = (MainActivity)getActivity();
 
             if (mainActivity != null) {
                 String Name = mainActivity.getAddressFromLatLng(new LatLng(mLatitude, mLongitude));
+
+                // No address found: keep the rounded coordinates instead of the raw 15 digit ones
+                if (Name == null || Name.trim().isEmpty() || Name.equals(mLatitude + ", " + mLongitude)) {
+                    return;
+                }
 
                 mainActivity.runOnUiThread(() -> {
                     TextView NearStopLocationText = view.findViewById(R.id.NearStopLocationText);

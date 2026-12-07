@@ -53,6 +53,16 @@
                 android:value="" />
         </activity>
         <activity
+            android:name=".PlaceShortcutCreatorActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
+            android:exported="true"
+            android:icon="@drawable/place_shortcut_icon"
+            android:label="@string/RoutePlannerToHere">
+            <intent-filter>
+                <action android:name="android.intent.action.CREATE_SHORTCUT" />
+            </intent-filter>
+        </activity>
+        <activity
             android:name=".StopShortcutCreatorActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
             android:exported="true"
@@ -84,6 +94,11 @@
             android:name="com.google.android.gms.ads.APPLICATION_ID"
             android:value=""/>
 
+        <!-- The website of the app: it knows (getInstalledRelatedApps) the app is installed -->
+        <meta-data
+            android:name="asset_statements"
+            android:resource="@string/asset_statements" />
+
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
@@ -103,6 +118,44 @@
                 <action android:name="android.intent.action.MAIN" />
 
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!-- A place opened with the app (geo: link) or shared to it (e.g. from Google Maps):
+                 route planner to it, see LocationLink -->
+            <intent-filter android:label="@string/RoutePlannerToHere">
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="geo" />
+            </intent-filter>
+            <intent-filter android:label="@string/RoutePlannerToHere">
+                <action android:name="android.intent.action.SEND" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+
+            <!-- The links of the website (App Links, see ShareLinks): the screen of the link.
+                 Here and not on MainActivity: the database is checked / updated first. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="https" />
+                <data android:host="pecslines.hu" />
+                <data android:path="/" />
+                <data android:pathPrefix="/stop/" />
+                <data android:pathPrefix="/trip/" />
+                <data android:pathPrefix="/near" />
+                <data android:pathPrefix="/plan" />
+                <data android:pathPrefix="/schedule" />
+                <data android:pathPrefix="/active" />
+                <data android:pathPrefix="/switch" />
             </intent-filter>
 
             <meta-data

@@ -34,6 +34,8 @@ public class ScheduleActivity extends AppCompatActivity {
     private String Date;
     private String StopId = "-1";
     private boolean PreSelected = false;
+    // The line opened with the screen is the root (back leaves the screen), until another one is picked
+    private boolean LineIsRoot = false;
     private ListDetailController Panes;
     // Opened on a line: the line list should scroll to it
     private boolean ScrollListToSelection = false;
@@ -81,6 +83,7 @@ public class ScheduleActivity extends AppCompatActivity {
         Panes = new ListDetailController(this, findViewById(R.id.ScheduleFragmentContainer), findViewById(R.id.ScheduleDetailPane), findViewById(R.id.ScheduleDivider), this::OnDetailClosed);
         // Opened on a preselected line (e.g. from a shortcut): on phones back leaves the screen
         Panes.SetDetailIsRoot(PreSelected);
+        LineIsRoot = PreSelected;
         Panes.SetOnLayoutModeChangedListener(() -> {
             UpdateSelection();
             UpdateAdPlacement();
@@ -154,6 +157,7 @@ public class ScheduleActivity extends AppCompatActivity {
 
         // The user picked a line from the list, so the list is not skipped by back anymore
         Panes.SetDetailIsRoot(false);
+        LineIsRoot = false;
 
         if (LineNum.equals(SelectedLine) && GetTimeFragment() != null) {
             Panes.ShowDetail(true);
@@ -232,12 +236,20 @@ public class ScheduleActivity extends AppCompatActivity {
         ScheduleBusListFragment listFragment = GetListFragment();
         if (listFragment != null) {
             listFragment.SetSelectedLine(Panes.IsMultiPane() ? SelectedLine : null);
+            // Only the share button of the shown schedule when the two are side by side
+            listFragment.SetShareShown(!Panes.IsMultiPane() || SelectedLine == null);
 
             if (ScrollListToSelection && Panes.IsMultiPane()) {
                 ScrollListToSelection = false;
                 listFragment.ScrollToSelectedLine();
             }
         }
+    }
+
+    // The share buttons: the line list (LineNum null) or the schedule of a line as it is shown
+    public void ShareSchedule(String LineNum, String Direction, String Date) {
+        String Title = LineNum == null ? getString(R.string.Schedule) : LineNum + " – " + getString(R.string.Schedule);
+        ShareLinks.Share(this, Title, ShareLinks.Schedule(StopId, LineNum, Direction, Date, LineNum != null && LineIsRoot));
     }
 
     public void OnSelectedSchedule(String ScheduleId, String Date, String Direction) {

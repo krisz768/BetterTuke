@@ -16,6 +16,7 @@ import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentContainerView;
 import androidx.window.layout.WindowMetricsCalculator;
 
@@ -32,9 +33,11 @@ import android.graphics.Rect;
 import android.location.Address;
 import android.location.Geocoder;
 import android.location.Location;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
+import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.DisplayMetrics;
 import android.util.Log;
@@ -43,6 +46,7 @@ import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import com.google.android.gms.ads.MobileAds;
@@ -55,11 +59,14 @@ import com.google.android.gms.maps.SupportMapFragment;
 import com.google.android.gms.maps.model.BitmapDescriptor;
 import com.google.android.gms.maps.model.BitmapDescriptorFactory;
 import com.google.android.gms.maps.model.CameraPosition;
+import com.google.android.gms.maps.model.Dot;
+import com.google.android.gms.maps.model.Gap;
 import com.google.android.gms.maps.model.LatLng;
 import com.google.android.gms.maps.model.LatLngBounds;
 import com.google.android.gms.maps.model.MapStyleOptions;
 import com.google.android.gms.maps.model.Marker;
 import com.google.android.gms.maps.model.MarkerOptions;
+import com.google.android.gms.maps.model.PatternItem;
 import com.google.android.gms.maps.model.PolylineOptions;
 import com.google.android.gms.tasks.CancellationToken;
 import com.google.android.gms.tasks.OnTokenCanceledListener;
@@ -86,6 +93,7 @@ import com.google.android.ump.UserMessagingPlatform;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -96,9 +104,16 @@ import hu.krisz768.bettertuke.Database.BusLine;
 import hu.krisz768.bettertuke.Database.BusNum;
 import hu.krisz768.bettertuke.Database.BusPlaces;
 import hu.krisz768.bettertuke.Database.BusStops;
+import hu.krisz768.bettertuke.Database.LineInfoTravelTime;
 import hu.krisz768.bettertuke.IncomingBusFragment.BottomSheetIncomingBusFragment;
 import hu.krisz768.bettertuke.NearStops.BottomSheetNearStops;
 import hu.krisz768.bettertuke.NewGTFS.NewGTFSDatabase;
+import hu.krisz768.bettertuke.RoutePlannerFragment.BottomSheetRoutePlannerFragment;
+import hu.krisz768.bettertuke.RoutePlannerFragment.LocationLinkResolver;
+import hu.krisz768.bettertuke.RoutePlannerFragment.PlannerData;
+import hu.krisz768.bettertuke.RoutePlannerFragment.PlannerPlace;
+import hu.krisz768.bettertuke.RoutePlannerFragment.RoutePlannerState;
+import hu.krisz768.bettertuke.SearchFragment.AddressSearch;
 import hu.krisz768.bettertuke.SearchFragment.SearchViewFragment;
 import hu.krisz768.bettertuke.TrackBusFragment.BottomSheetTrackBusFragment;
 import hu.krisz768.bettertuke.UserDatabase.Favorite;
@@ -151,8 +166,16 @@ public class MainActivity extends AppCompatActivity {
     private boolean UserTouchedMap = false;
     private ObjectAnimator MarkerAnimator;
     private HashMap<String,ObjectAnimator> AllMarkerAnimator;
+    // The stop markers whose icon depends on the zoom level (see UpdateZoomIcons)
+    private final List<Marker> PlaceMarkers = new ArrayList<>();
     private Integer ShortcutType;
     private String ShortcutData;
+    // A link of the website (App Links, see SplashActivity) to open when the map is ready
+    private String PendingAppLink;
+    /** The website offer was shown (ShowWebPromoOnce) */
+    public static final String WEB_PROMO_PREF = "WebPromoShown";
+    // A link opened a screen of the map: the closest stop of the GPS does not replace it
+    private boolean SkipStartupStop = false;
     private boolean OnStartFragmentError = false;
     private boolean IsMapInitialized = false;
     private ConsentInformation consentInformation;
@@ -161,6 +184,18 @@ public class MainActivity extends AppCompatActivity {
     private AppUpdateManager appUpdateManager;
     private int MapTopPadding = 0;
     private int BottomInset = 0;
+
+    // Route planner: open while PlannerState isn't null. The bar with the places replaces the
+    // search bar, the sheet shows BottomSheetRoutePlannerFragment, the map the selected option.
+    private RoutePlannerState PlannerState;
+    private PlannerData.MapData PlannerMap;
+    // The search view picks a place for the planner: true start, false destination, null no
+    private Boolean PickerForFrom;
+    // Choosing a planner place on the map (a stop or any point): true start, false destination,
+    // null no. The map shows every stop meanwhile, see StartMapPick.
+    private Boolean MapPickForFrom;
+    // The sheet state before the map pick, restored when it is cancelled
+    private int MapPickSheetState = BottomSheetBehavior.STATE_HALF_EXPANDED;
 
     // Phone: draggable bottom sheet over the map.
     // SidePanel (tablet, unfolded foldable): the screen is split 50/50, the draggable bottom sheet is
@@ -185,6 +220,9 @@ public class MainActivity extends AppCompatActivity {
         if (b != null) {
             ShortcutType = b.getInt("ShortcutType");
             ShortcutData = b.getString("ShortcutId");
+            PendingAppLink = b.getString("AppLink");
+            // Not again when the activity is created again with the same intent
+            getIntent().removeExtra("AppLink");
         }
 
         setTheme();
@@ -231,6 +269,35 @@ public class MainActivity extends AppCompatActivity {
 
         findViewById(R.id.PosButton).setOnClickListener(view -> SelectPosUserPos());
 
+        findViewById(R.id.RoutePlannerButton).setOnClickListener(view -> OpenRoutePlanner(MyLocationPlace(), null));
+        findViewById(R.id.RoutePlannerBar).addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (top != oldTop || bottom != oldBottom) {
+                v.post(() -> {
+                    UpdateSheetExpandedOffset();
+                    SetBottomsheetParams();
+                });
+            }
+        });
+        findViewById(R.id.RoutePlannerBack).setOnClickListener(view -> CloseRoutePlanner());
+        findViewById(R.id.RoutePlannerFrom).setOnClickListener(view -> OpenPlacePicker(true));
+        findViewById(R.id.RoutePlannerTo).setOnClickListener(view -> OpenPlacePicker(false));
+        findViewById(R.id.RoutePlannerMapPickCancel).setOnClickListener(view -> CancelMapPick());
+        findViewById(R.id.RoutePlannerSwap).setOnClickListener(view -> {
+            if (PlannerState != null) {
+                EndMapPick();
+                PlannerState.Swap();
+                UpdatePlannerBar();
+                RefreshPlannerSheet();
+            }
+        });
+        // The results (the selected option) are in the sheet
+        findViewById(R.id.RoutePlannerShare).setOnClickListener(view -> {
+            Fragment Current = getSupportFragmentManager().findFragmentById(R.id.fragmentContainerView2);
+            if (Current instanceof BottomSheetRoutePlannerFragment) {
+                ((BottomSheetRoutePlannerFragment) Current).Share();
+            }
+        });
+
         UserDatabase userDatabase = new UserDatabase(this);
         String AllBusVisible = userDatabase.GetPreference("AllBusVisible");
         findViewById(R.id.AllBusVisibilityToggle).setOnClickListener(view -> ToggleAllBusVisibility());
@@ -252,6 +319,81 @@ public class MainActivity extends AppCompatActivity {
         ApplyLayoutMode();
 
         UpdateBackCallback();
+
+        // Opened on something (a link, a shortcut, a place): the website offer waits for a normal start
+        boolean OpenedOnContent = PendingAppLink != null || ShortcutData != null || getIntent().getStringExtra("LocationLink") != null;
+
+        HandleLocationLink(getIntent());
+
+        if (savedInstanceState == null && !OpenedOnContent) {
+            ShowWebPromoOnce();
+        }
+    }
+
+    // "PécsLines everywhere": the website (iPhone, iPad, computer) is offered once to the users who
+    // update from an older version. New installs don't get it (SplashActivity sets it at the first
+    // start).
+    private void ShowWebPromoOnce() {
+        UserDatabase userDatabase = new UserDatabase(this);
+        if ("true".equals(userDatabase.GetPreference(WEB_PROMO_PREF))) {
+            return;
+        }
+        userDatabase.SetPreference(WEB_PROMO_PREF, "true");
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.WebPromoTitle)
+                .setMessage(R.string.WebPromoText)
+                .setNeutralButton(R.string.WebPromoShare, (dialog, which) -> ShareLinks.Share(this, getString(R.string.WebPromoShareText), ShareLinks.BASE_URL))
+                .setPositiveButton(R.string.Ok, null)
+                .show();
+    }
+
+    @Override
+    protected void onNewIntent(@NonNull Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        HandleLocationLink(intent);
+
+        String AppLink = intent.getStringExtra("AppLink");
+        if (AppLink != null) {
+            intent.removeExtra("AppLink");
+            if (IsMapInitialized) {
+                OpenAppLink(AppLink);
+            } else {
+                // The map callback opens it
+                PendingAppLink = AppLink;
+            }
+        }
+    }
+
+    // A place from outside (a geo: link opened with the app, a text shared from Google Maps, see
+    // SplashActivity): the route planner from the user's position to it
+    private void HandleLocationLink(@Nullable Intent intent) {
+        String Link = intent != null ? intent.getStringExtra("LocationLink") : null;
+        if (Link == null || Link.trim().isEmpty()) {
+            return;
+        }
+        // Not again when the activity is created again with the same intent
+        intent.removeExtra("LocationLink");
+
+        OpenLocationLink(Link);
+    }
+
+    private void OpenLocationLink(String Link) {
+        final Context AppCtx = getApplicationContext();
+        final String DefaultLabel = getString(R.string.RoutePlannerMapPoint);
+        new Thread(() -> {
+            LocationLinkResolver.Outcome Result = LocationLinkResolver.Resolve(AppCtx, Link, DefaultLabel);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (Result.Result == LocationLinkResolver.Status.Ok) {
+                    OpenRoutePlanner(MyLocationPlace(), Result.Place);
+                } else {
+                    Toast.makeText(this, Result.Result == LocationLinkResolver.Status.OutsideArea ? R.string.LocationLinkOutside : R.string.LocationLinkError, Toast.LENGTH_LONG).show();
+                }
+            });
+        }).start();
     }
 
     private void CheckForUpdates () {
@@ -440,17 +582,18 @@ public class MainActivity extends AppCompatActivity {
                 if (ZoomLevel > 13.7) {
                     if (!smallMarkerMode) {
                         smallMarkerMode = true;
-                        MarkerRenderer();
+                        UpdateZoomIcons();
                     }
                 } else {
                     if (smallMarkerMode) {
                         smallMarkerMode = false;
-                        MarkerRenderer();
+                        UpdateZoomIcons();
                     }
                 }
             });
 
             googleMap.setOnMapLongClickListener(this::OnMapLongClickListener);
+            googleMap.setOnMapClickListener(this::OnMapClickListener);
 
             boolean GetClosestStop = true;
 
@@ -462,6 +605,14 @@ public class MainActivity extends AppCompatActivity {
                     ShowSchedule("-1", ShortcutData, "V", formatter.format(date),true);
                 } else {
                     SelectStop(ShortcutData, false);
+                    GetClosestStop = false;
+                }
+            }
+
+            if (PendingAppLink != null) {
+                String Link = PendingAppLink;
+                PendingAppLink = null;
+                if (OpenAppLink(Link)) {
                     GetClosestStop = false;
                 }
             }
@@ -495,10 +646,13 @@ public class MainActivity extends AppCompatActivity {
                     }
 
                     findViewById(R.id.PosButton).setVisibility(View.VISIBLE);
-                    GetClosestStop();
-                } else if (busLine == null && CurrentPlace == -1) {
+                    if (!SkipStartupStop) {
+                        GetClosestStop();
+                    }
+                } else if (busLine == null && CurrentPlace == -1 && !SkipStartupStop) {
                     GPSErr();
                 }
+                SkipStartupStop = false;
             }
         }
     }
@@ -532,6 +686,10 @@ public class MainActivity extends AppCompatActivity {
         MarkerDescriptor Md = (MarkerDescriptor) marker.getTag();
 
         assert Md != null;
+        if (MapPickForFrom != null) {
+            OnMapPickMarkerClick(marker, Md);
+            return;
+        }
         if (Md.getType() == MarkerDescriptor.Types.Stop) {
             SelectStop(Md.getId(), true);
         } else if (Md.getType() == MarkerDescriptor.Types.Place) {
@@ -556,6 +714,7 @@ public class MainActivity extends AppCompatActivity {
         if (SaveBack) {
             AddBackStack();
         }
+        LeavePlannerMode();
 
         if (!CurrentBusTrack.equals("-1")) {
             CurrentBusTrack = "-1";
@@ -582,6 +741,7 @@ public class MainActivity extends AppCompatActivity {
 
     public void SelectPlace(int PlaceId) {
         AddBackStack();
+        LeavePlannerMode();
 
         if (!CurrentBusTrack.equals("-1")) {
             CurrentBusTrack = "-1";
@@ -593,38 +753,46 @@ public class MainActivity extends AppCompatActivity {
         }
 
         CurrentPlace = PlaceId;
-
-        List<String> StopIds = new ArrayList<>();
-
-        for (BusStops value : busStops.values()) {
-            if (value.getPlace() == CurrentPlace) {
-                StopIds.add(value.getId());
-            }
-        }
-
-        UserDatabase userDatabase = new UserDatabase(this);
-
-        int FavId = Integer.MAX_VALUE;
-
-        for (int i = 0; i < StopIds.size(); i++) {
-            if (userDatabase.IsFavorite(UserDatabase.FavoriteType.Stop, StopIds.get(i))) {
-                int tFavId = userDatabase.GetId(StopIds.get(i), UserDatabase.FavoriteType.Stop);
-                if (FavId > tFavId) {
-                    CurrentStop = StopIds.get(i);
-                    FavId = tFavId;
-                }
-            }
-        }
-
-        if (FavId == Integer.MAX_VALUE) {
-            CurrentStop = StopIds.get(0);
-        }
+        CurrentStop = DefaultStopOfPlace(PlaceId);
 
         ZoomToMarker();
 
         IncomBusMode = new IncomBusBackStack("", "", false);
         ShowBottomSheetIncomingBuses();
         MarkerRenderer();
+    }
+
+    // The platform a stop opens with: the first favorite one, else the first one ("-1": all, if
+    // it has none)
+    private String DefaultStopOfPlace(int PlaceId) {
+        List<String> StopIds = new ArrayList<>();
+
+        for (BusStops value : busStops.values()) {
+            if (value.getPlace() == PlaceId) {
+                StopIds.add(value.getId());
+            }
+        }
+
+        if (StopIds.isEmpty()) {
+            return "-1";
+        }
+
+        UserDatabase userDatabase = new UserDatabase(this);
+
+        String Ret = StopIds.get(0);
+        int FavId = Integer.MAX_VALUE;
+
+        for (int i = 0; i < StopIds.size(); i++) {
+            if (userDatabase.IsFavorite(UserDatabase.FavoriteType.Stop, StopIds.get(i))) {
+                int tFavId = userDatabase.GetId(StopIds.get(i), UserDatabase.FavoriteType.Stop);
+                if (FavId > tFavId) {
+                    Ret = StopIds.get(i);
+                    FavId = tFavId;
+                }
+            }
+        }
+
+        return Ret;
     }
 
     private void ZoomToMarker() {
@@ -660,7 +828,22 @@ public class MainActivity extends AppCompatActivity {
         if (!IsMapInitialized)
             return;
 
+        // The animations would keep moving the markers removed by clear()
+        CancelMarkerAnimations();
+        PlaceMarkers.clear();
         googleMap.clear();
+
+        if (DetermineMode() == Mode.RoutePlanner) {
+            // clear() removed them, the planner doesn't draw them again
+            BusMarker = null;
+            AllBusMarker = null;
+            if (MapPickForFrom != null) {
+                RenderMapPickStops();
+            } else {
+                RenderPlannerMap();
+            }
+            return;
+        }
 
         if (busLine == null) {
             BusMarker = null;
@@ -741,6 +924,7 @@ public class MainActivity extends AppCompatActivity {
                     Marker marker = googleMap.addMarker(new MarkerOptions().position(new LatLng(busPlace.getGpsLatitude(), busPlace.getGpsLongitude())).icon(Place));
                     assert marker != null;
                     marker.setTag(new MarkerDescriptor(MarkerDescriptor.Types.Place, Integer.toString(busPlace.getId())));
+                    PlaceMarkers.add(marker);
                 }
             }
         } else {
@@ -783,6 +967,47 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    // The zoom level crossed the limit of the large / small icons: only the icons of the markers
+    // change. The map is not cleared and drawn again in the middle of a camera move (the zoom of
+    // a stop selection crosses it right after MarkerRenderer).
+    private void UpdateZoomIcons() {
+        if (!IsMapInitialized) {
+            return;
+        }
+        BitmapDescriptor PlaceIcon = BitmapDescriptorFactory.fromBitmap(HelperProvider.getBitmap(smallMarkerMode ? HelperProvider.Bitmaps.MapSmallPlace : HelperProvider.Bitmaps.MapPlace));
+        for (Marker Place : PlaceMarkers) {
+            Place.setIcon(PlaceIcon);
+        }
+        if (AllBusMarker != null) {
+            for (String TripId : AllBusMarker.keySet()) {
+                Marker Bus = AllBusMarker.get(TripId);
+                if (Bus == null) {
+                    continue;
+                }
+                if (smallMarkerMode) {
+                    Bus.setIcon(BitmapDescriptorFactory.fromBitmap(HelperProvider.GetBusBitmap(TripId, "-", this)));
+                } else {
+                    Bus.setIcon(BitmapDescriptorFactory.fromBitmap(HelperProvider.getBitmap(HelperProvider.Bitmaps.AllBusSmallLabel)));
+                }
+            }
+        }
+    }
+
+    private void CancelMarkerAnimations() {
+        if (MarkerAnimator != null) {
+            MarkerAnimator.cancel();
+            MarkerAnimator = null;
+        }
+        if (AllMarkerAnimator != null) {
+            for (ObjectAnimator Animator : AllMarkerAnimator.values()) {
+                if (Animator != null) {
+                    Animator.cancel();
+                }
+            }
+            AllMarkerAnimator.clear();
+        }
+    }
+
     private void GetClosestStop() {
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this);
         try {
@@ -811,6 +1036,10 @@ public class MainActivity extends AppCompatActivity {
                     return false;
                 }
             }).addOnSuccessListener(location -> {
+                if (PlannerState != null) {
+                    // The route planner was opened in the meantime
+                    return;
+                }
                 if (location != null && busLine == null && CurrentPlace == -1) {
                     GetStartupStop(location);
                 } else if (busLine == null && CurrentPlace == -1) {
@@ -967,19 +1196,21 @@ public class MainActivity extends AppCompatActivity {
                     float CalculatedHalfExpanded = bottomSheet.getMeasuredHeight() * bottomSheetBehavior.getHalfExpandedRatio();
                     float CalculatedCurrent = ((bottomSheet.getMeasuredHeight()-(bottomSheetBehavior.getPeekHeight()+BottomInset))*slideOffset)+bottomSheetBehavior.getPeekHeight() + BottomInset;
 
+                    // Expanded, the sheet stops below the route planner bar
+                    int ExpandedOffset = bottomSheetBehavior.getExpandedOffset();
                     if (CalculatedCurrent < CalculatedHalfExpanded) {
                         if (IsSheetBesideMap()) {
-                            SetMapPadding((dp20 * 4) + MapTopPadding, BottomInset);
+                            SetMapPadding(MapTop(), BottomInset);
                             params2.bottomMargin = dp20 + BottomInset;
                         } else {
                             int CalculatedHeight = Math.round(((bottomSheet.getMeasuredHeight()-(bottomSheetBehavior.getPeekHeight() + BottomInset))*slideOffset)+bottomSheetBehavior.getPeekHeight() + BottomInset);
-                            SetMapPadding((dp20 * 4) + MapTopPadding, CalculatedHeight);
+                            SetMapPadding(MapTop(), CalculatedHeight);
                             params2.bottomMargin = CalculatedHeight + dp20;
                         }
                     } else if (slideOffset != 1){
-                        params.height = Math.round(((bottomSheet.getMeasuredHeight()-(bottomSheetBehavior.getPeekHeight() + BottomInset))*slideOffset)+bottomSheetBehavior.getPeekHeight() + BottomInset);
+                        params.height = Math.round(((bottomSheet.getMeasuredHeight() - ExpandedOffset - (bottomSheetBehavior.getPeekHeight() + BottomInset))*slideOffset)+bottomSheetBehavior.getPeekHeight() + BottomInset);
                     } else {
-                        params.height = bottomSheet.getHeight() - BottomInset;
+                        params.height = bottomSheet.getHeight() - BottomInset - ExpandedOffset;
                     }
 
                     fragmentView.setLayoutParams(params);
@@ -1113,6 +1344,7 @@ public class MainActivity extends AppCompatActivity {
             Toast.makeText(this, R.string.DatabaseError, Toast.LENGTH_LONG).show();
             return;
         }
+        LeavePlannerMode();
 
         if (SelectedPlace != null) {
             SelectedPlace = null;
@@ -1271,7 +1503,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void ShowBottomSheetTrackBus() {
-        BottomSheetSetNormalParams(90);
+        BottomSheetSetNormalParams(TRACK_SHEET_HEADER_DP);
 
         BottomSheetTrackBusFragment TrackBusFragment = BottomSheetTrackBusFragment.newInstance( CurrentStop, busLine);
         getSupportFragmentManager().beginTransaction()
@@ -1413,6 +1645,21 @@ public class MainActivity extends AppCompatActivity {
 
     }
 
+    // Animatable marker position. Implemented explicitly instead of
+    // Property.of(Marker.class, LatLng.class, "position"): that looks up getPosition()/setPosition()
+    // by name via reflection, which fails in the R8-optimized release build.
+    private static final Property<Marker, LatLng> MARKER_POSITION = new Property<Marker, LatLng>(LatLng.class, "position") {
+        @Override
+        public LatLng get(Marker marker) {
+            return marker.getPosition();
+        }
+
+        @Override
+        public void set(Marker marker, LatLng value) {
+            marker.setPosition(value);
+        }
+    };
+
     private void animateALlMarker(String TripId, Marker marker, LatLng finalPosition, final LatLngInterpolator latLngInterpolator) {
         if (AllMarkerAnimator == null) {
             AllMarkerAnimator = new HashMap<>();
@@ -1425,8 +1672,7 @@ public class MainActivity extends AppCompatActivity {
         }
 
         TypeEvaluator<LatLng> typeEvaluator = latLngInterpolator::interpolate;
-        Property<Marker, LatLng> property = Property.of(Marker.class, LatLng.class, "position");
-        ObjectAnimator markerAnimator = ObjectAnimator.ofObject(marker, property, typeEvaluator, finalPosition);
+        ObjectAnimator markerAnimator = ObjectAnimator.ofObject(marker, MARKER_POSITION, typeEvaluator, finalPosition);
         markerAnimator.setDuration(500);
         markerAnimator.start();
 
@@ -1439,8 +1685,7 @@ public class MainActivity extends AppCompatActivity {
         }
 
         TypeEvaluator<LatLng> typeEvaluator = latLngInterpolator::interpolate;
-        Property<Marker, LatLng> property = Property.of(Marker.class, LatLng.class, "position");
-        MarkerAnimator = ObjectAnimator.ofObject(marker, property, typeEvaluator, finalPosition);
+        MarkerAnimator = ObjectAnimator.ofObject(marker, MARKER_POSITION, typeEvaluator, finalPosition);
         MarkerAnimator.setDuration(500);
         MarkerAnimator.start();
     }
@@ -1483,6 +1728,8 @@ public class MainActivity extends AppCompatActivity {
         None,
         // Close the search view (on Android 13+ the SearchView handles its own predictive back)
         Search,
+        // Stop choosing a route planner place on the map
+        CancelMapPick,
         // Collapsed / hidden bottom sheet -> half expanded
         ExpandSheet,
         // Expanded bottom sheet -> half expanded
@@ -1564,6 +1811,10 @@ public class MainActivity extends AppCompatActivity {
             return BackAction.Search;
         }
 
+        if (MapPickForFrom != null) {
+            return BackAction.CancelMapPick;
+        }
+
         int state = bottomSheetBehavior.getState();
 
         // The fixed panel of the large screen / tabletop layouts can not be collapsed / expanded
@@ -1594,6 +1845,9 @@ public class MainActivity extends AppCompatActivity {
         switch (action) {
             case Search:
                 searchView.hide();
+                break;
+            case CancelMapPick:
+                CancelMapPick();
                 break;
             case ExpandSheet:
                 bottomSheetBehavior.setState(BottomSheetBehavior.STATE_HALF_EXPANDED);
@@ -1672,8 +1926,13 @@ public class MainActivity extends AppCompatActivity {
         busLine = PrevState.getBusLine();
         SelectedPlace = PrevState.getSelectedPlace();
         IncomBusMode = PrevState.getIncomBusMode();
+        PlannerState = PrevState.getPlannerState() != null ? PrevState.getPlannerState().Copy() : null;
+        PlannerMap = null;
+        MapPickForFrom = null;
 
         backStack.remove(backStack.size() - 1);
+
+        ApplyPlannerUi();
 
         if (BusMarker != null) {
             if(MarkerAnimator != null) {
@@ -1720,6 +1979,13 @@ public class MainActivity extends AppCompatActivity {
                 ShowBottomSheetNearStops();
                 ZoomTo(SelectedPlace);
                 break;
+            case RoutePlanner:
+                ShowBottomSheetRoutePlanner();
+                break;
+            case None:
+                // Nothing was selected before (e.g. the planner was opened without GPS)
+                ShowBottomSheetNoSelection();
+                break;
         }
 
         IsBackButtonHalfExpanded = PrevState.isBackButtonCollapse();
@@ -1730,7 +1996,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private Mode DetermineMode() {
-        if (CurrentStop.equals("-1") && CurrentPlace == -1) {
+        if (PlannerState != null) {
+            return Mode.RoutePlanner;
+        } else if (CurrentStop.equals("-1") && CurrentPlace == -1) {
             return Mode.None;
         } else if (SelectedPlace != null) {
             return Mode.NearStops;
@@ -1745,11 +2013,12 @@ public class MainActivity extends AppCompatActivity {
         None,
         IncBus,
         TrackBus,
-        NearStops
+        NearStops,
+        RoutePlanner
     }
 
     private void AddBackStack() {
-        PushBackStack(new BackStack(CurrentPlace, CurrentStop, CurrentBusTrack, busLine, null, IsBackButtonHalfExpanded, SelectedPlace, IncomBusMode, null, null));
+        PushBackStack(new BackStack(CurrentPlace, CurrentStop, CurrentBusTrack, busLine, null, IsBackButtonHalfExpanded, SelectedPlace, IncomBusMode, null, null, PlannerState != null ? PlannerState.Copy() : null));
     }
 
     public void ShowActiveBusActivity(String BusType) {
@@ -1833,6 +2102,15 @@ public class MainActivity extends AppCompatActivity {
                 (searchView, previousState, newState) -> {
                     UpdateBackCallback();
 
+                    if (newState == SearchView.TransitionState.HIDDEN && PickerForFrom != null) {
+                        // End of picking a place for the route planner
+                        PickerForFrom = null;
+                        searchView.setHint(R.string.Search);
+                        searchView.getEditText().setText("");
+                        ApplyPlannerUi();
+                        searchView.post(this::ApplyPlannerUi);
+                    }
+
                     if (newState == SearchView.TransitionState.SHOWING) {
                         List<SearchResult> AllItemList = new ArrayList<>();
 
@@ -1840,19 +2118,22 @@ public class MainActivity extends AppCompatActivity {
                             AllItemList.add(new SearchResult(SearchResult.SearchType.Stop, busPlace.getName(), busPlace));
                         }
 
-                        NewGTFSDatabase Dm = new NewGTFSDatabase(this);
+                        // The place picker of the route planner offers only places
+                        if (PickerForFrom == null) {
+                            NewGTFSDatabase Dm = new NewGTFSDatabase(this);
 
-                        BusNum[] busNums = Dm.GetActiveBusLines();
+                            BusNum[] busNums = Dm.GetActiveBusLines();
 
-                        for (BusNum busNum : busNums) {
-                            AllItemList.add(new SearchResult(SearchResult.SearchType.Line, busNum.getLineName(), busNum));
+                            for (BusNum busNum : busNums) {
+                                AllItemList.add(new SearchResult(SearchResult.SearchType.Line, busNum.getLineName(), busNum));
+                            }
                         }
 
                         SearchResult[] AllItem = new SearchResult[AllItemList.size()];
 
                         AllItemList.toArray(AllItem);
 
-                        Svf = SearchViewFragment.newInstance(AllItem);
+                        Svf = SearchViewFragment.newInstance(AllItem, PickerForFrom != null);
 
                         getSupportFragmentManager().beginTransaction()
                                 .replace(R.id.SearchViewFragmentContainer, Svf)
@@ -1881,6 +2162,13 @@ public class MainActivity extends AppCompatActivity {
     }
 
     public void OnSearchResultClick(SearchResult searchResult) {
+        if (PickerForFrom != null) {
+            boolean ForFrom = PickerForFrom;
+            searchView.hide();
+            OnPlannerPlacePicked(searchResult, ForFrom);
+            return;
+        }
+
         searchView.hide();
 
         if (searchResult.getType() == SearchResult.SearchType.Line) {
@@ -1891,11 +2179,34 @@ public class MainActivity extends AppCompatActivity {
             SelectStop((String) searchResult.getData(), true);
         } else if (searchResult.getType() == SearchResult.SearchType.Stop) {
             SelectPlace(((BusPlaces) searchResult.getData()).getId());
+        } else if (searchResult.getType() == SearchResult.SearchType.FavPlace) {
+            // A favorite place: route planning to it
+            UserDatabase.FavoritePlace Place = (UserDatabase.FavoritePlace) searchResult.getData();
+            OpenRoutePlanner(MyLocationPlace(), PlannerPlace.OfPoint(Place.Latitude, Place.Longitude, Place.Label));
+        } else if (searchResult.getType() == SearchResult.SearchType.Address) {
+            // An address: the stops near it, like a long press on the map
+            AddressSearch.AddressResult Found = (AddressSearch.AddressResult) searchResult.getData();
+            OnMapLongClickListener(new LatLng(Found.Latitude, Found.Longitude));
         }
     }
 
     private void OnMapLongClickListener(LatLng latLng) {
+        if (PlannerState != null) {
+            if (MapPickForFrom != null) {
+                OnMapPickPoint(latLng);
+            } else {
+                ShowPlannerPointDialog(latLng);
+            }
+            return;
+        }
+
+        ShowNearStops(latLng);
+    }
+
+    // The stops around a point (long click on the map, a link)
+    private void ShowNearStops(LatLng latLng) {
         AddBackStack();
+        LeavePlannerMode();
 
         if (!CurrentBusTrack.equals("-1")) {
             CurrentBusTrack = "-1";
@@ -1974,7 +2285,12 @@ public class MainActivity extends AppCompatActivity {
         fusedLocationClient.getLastLocation()
                 .addOnSuccessListener(this, location -> {
                     if (location != null) {
-                        OnMapLongClickListener(new LatLng(location.getLatitude(), location.getLongitude()));
+                        if (PlannerState != null) {
+                            // Route planner: only show where the user is
+                            ZoomTo(new LatLng(location.getLatitude(), location.getLongitude()));
+                        } else {
+                            OnMapLongClickListener(new LatLng(location.getLatitude(), location.getLongitude()));
+                        }
                     }
                 });
     }
@@ -2048,6 +2364,781 @@ public class MainActivity extends AppCompatActivity {
         switchResultLaunch.launch(SwitchIntent);
     }
 
+    // ---- Links of the website (App Links, the format is in ShareLinks / docs/links.md) ----
+
+    /**
+     * Opens the screen of a link. Broken or unknown parameters fall back to the defaults, a broken
+     * main id (or an unknown path) to the normal start. Returns true if a screen of the map was
+     * opened, the closest stop of the GPS must not replace it then.
+     */
+    private boolean OpenAppLink(String Link) {
+        try {
+            Uri Url = Uri.parse(Link);
+            if (!ShareLinks.IsAppLink(Url)) {
+                return false;
+            }
+            List<String> Segments = Url.getPathSegments();
+            String Screen = Segments.isEmpty() ? "" : Segments.get(0);
+            boolean Shown = false;
+            switch (Screen) {
+                case "":
+                    OpenHomeLink(Url);
+                    break;
+                case "stop":
+                    Shown = Segments.size() > 1 && OpenStopLink(Segments.get(1), Url);
+                    break;
+                case "trip":
+                    Shown = Segments.size() > 1 && OpenTripLink(Segments.get(1), Url);
+                    break;
+                case "near":
+                    Shown = OpenNearLink(Url);
+                    break;
+                case "plan":
+                    Shown = OpenPlanLink(Url);
+                    break;
+                // Screens over the map, the map starts as usual under them
+                case "schedule":
+                    OpenScheduleLink(Url);
+                    break;
+                case "active": {
+                    String Type = Url.getQueryParameter("type");
+                    ShowActiveBusActivity(Type != null && !Type.trim().isEmpty() ? Type : null);
+                    break;
+                }
+                case "switch":
+                    OpenSwitchLink(Url);
+                    break;
+            }
+            if (Shown) {
+                SkipStartupStop = true;
+            }
+            return Shown;
+        } catch (RuntimeException e) {
+            Log.e("Main", "App link: " + e);
+            return false;
+        }
+    }
+
+    private String Today() {
+        return new SimpleDateFormat("yyyyMMdd", Locale.US).format(new Date());
+    }
+
+    // /?link=<place>: the route planner to it, as a geo: link (the web's share target sends the
+    // shared url as linkurl)
+    private void OpenHomeLink(Uri Url) {
+        List<String> Parts = new ArrayList<>();
+        for (String Name : new String[]{"link", "linkurl"}) {
+            String Value = Url.getQueryParameter(Name);
+            if (Value != null && !Value.trim().isEmpty()) {
+                Parts.add(Value);
+            }
+        }
+        if (!Parts.isEmpty()) {
+            OpenLocationLink(TextUtils.join(" ", Parts));
+        }
+    }
+
+    // /stop/<place>?platform=<stop>|all&date&time
+    private boolean OpenStopLink(String PlaceValue, Uri Url) {
+        int PlaceId;
+        try {
+            PlaceId = Integer.parseInt(PlaceValue);
+        } catch (NumberFormatException e) {
+            return false;
+        }
+        if (busPlaces.get(PlaceId) == null) {
+            return false;
+        }
+
+        String Platform = Url.getQueryParameter("platform");
+        String StopId;
+        if ("all".equals(Platform)) {
+            StopId = "-1";
+        } else {
+            BusStops Stop = Platform != null ? busStops.get(Platform) : null;
+            StopId = Stop != null && Stop.getPlace() == PlaceId ? Stop.getId() : DefaultStopOfPlace(PlaceId);
+        }
+
+        // Only together, as the web reads them
+        String Date = Url.getQueryParameter("date");
+        String Time = Url.getQueryParameter("time");
+        boolean CustomTime = ShareLinks.IsValidDate(Date) && ShareLinks.IsValidTime(Time);
+
+        // As SelectStop, with any platform and the time of the link
+        AddBackStack();
+        LeavePlannerMode();
+
+        if (!CurrentBusTrack.equals("-1")) {
+            CurrentBusTrack = "-1";
+            busLine = null;
+        }
+        SelectedPlace = null;
+
+        CurrentPlace = PlaceId;
+        CurrentStop = StopId;
+
+        ZoomToMarker();
+
+        IncomBusMode = CustomTime ? new IncomBusBackStack(Date, Time, true) : new IncomBusBackStack("", "", false);
+        ShowBottomSheetIncomingBuses();
+        MarkerRenderer();
+        return true;
+    }
+
+    // /trip/<trip>?date&stop
+    private boolean OpenTripLink(String TripId, Uri Url) {
+        // The id ends up in SQL queries
+        if (!ShareLinks.IsValidId(TripId) || BusLine.BusLinesByLineId(TripId, false, null, this) == null) {
+            return false;
+        }
+        String Date = Url.getQueryParameter("date");
+        if (!ShareLinks.IsValidDate(Date)) {
+            Date = Today();
+        }
+
+        // The platform the sender came from: highlighted, and back leads to its buses (as in the app)
+        String StopId = Url.getQueryParameter("stop");
+        BusStops Stop = StopId != null ? busStops.get(StopId) : null;
+        if (Stop != null) {
+            AddBackStack();
+            LeavePlannerMode();
+            if (!CurrentBusTrack.equals("-1")) {
+                CurrentBusTrack = "-1";
+                busLine = null;
+            }
+            SelectedPlace = null;
+            CurrentPlace = Stop.getPlace();
+            CurrentStop = Stop.getId();
+            IncomBusMode = new IncomBusBackStack("", "", false);
+        }
+
+        TrackBus(TripId, Date);
+        return true;
+    }
+
+    // /near?lat&lon
+    private boolean OpenNearLink(Uri Url) {
+        double Lat;
+        double Lon;
+        try {
+            Lat = Double.parseDouble(Url.getQueryParameter("lat"));
+            Lon = Double.parseDouble(Url.getQueryParameter("lon"));
+        } catch (NullPointerException | NumberFormatException e) {
+            return false;
+        }
+        if (Double.isNaN(Lat) || Double.isNaN(Lon) || Math.abs(Lat) > 90 || Math.abs(Lon) > 180) {
+            return false;
+        }
+        ShowNearStops(new LatLng(Lat, Lon));
+        return true;
+    }
+
+    // /plan?from&to&arrive&date&time&r
+    private boolean OpenPlanLink(Uri Url) {
+        String MyLocationLabel = getString(R.string.RoutePlannerMyLocation);
+        String PointLabel = getString(R.string.RoutePlannerMapPoint);
+        PlannerPlace From = ShareLinks.DecodePlace(Url.getQueryParameter("from"), busPlaces, MyLocationLabel, PointLabel);
+        PlannerPlace To = ShareLinks.DecodePlace(Url.getQueryParameter("to"), busPlaces, MyLocationLabel, PointLabel);
+        // "me" is the one who opens it, if the app may know the position
+        if (From != null && From.getType() == PlannerPlace.Kind.MyLocation) {
+            From = MyLocationPlace();
+        }
+        if (To != null && To.getType() == PlannerPlace.Kind.MyLocation) {
+            To = MyLocationPlace();
+        }
+        // A bus can only be the start
+        if (To != null && To.getType() == PlannerPlace.Kind.Bus) {
+            To = null;
+        }
+
+        boolean ArriveBy = "1".equals(Url.getQueryParameter("arrive"));
+        String Date = Url.getQueryParameter("date");
+        String Time = Url.getQueryParameter("time");
+        if (!ShareLinks.IsValidTime(Time)) {
+            // Now (only for leaving)
+            ArriveBy = false;
+            Date = null;
+            Time = null;
+        } else if (!ShareLinks.IsValidDate(Date)) {
+            Date = PlannerData.Today();
+        }
+
+        OpenRoutePlanner(From, To);
+        // Before the sheet reads them: its fragment is created after the commit of OpenRoutePlanner
+        SetPlannerTime(ArriveBy, Date, Time);
+        String Ref = Url.getQueryParameter("r");
+        if (PlannerState != null && ShareLinks.IsValidRef(Ref)) {
+            PlannerState.setSelectedRef(Ref);
+        }
+        return true;
+    }
+
+    // /schedule?stop&line&dir&date&pre
+    private void OpenScheduleLink(Uri Url) {
+        String StopId = Url.getQueryParameter("stop");
+        if (StopId == null || !busStops.containsKey(StopId)) {
+            StopId = "-1";
+        }
+
+        // A known line only, the name ends up in SQL queries
+        String LineNum = Url.getQueryParameter("line");
+        boolean KnownLine = false;
+        if (LineNum != null) {
+            for (BusNum Line : new NewGTFSDatabase(this).GetActiveBusLines()) {
+                if (LineNum.equals(Line.getLineName())) {
+                    KnownLine = true;
+                    break;
+                }
+            }
+        }
+        if (!KnownLine) {
+            ShowSchedule(StopId, null, null, null, false);
+            return;
+        }
+
+        String Direction = "O".equals(Url.getQueryParameter("dir")) ? "O" : "V";
+        String Date = Url.getQueryParameter("date");
+        if (!ShareLinks.IsValidDate(Date)) {
+            Date = Today();
+        }
+        ShowSchedule(StopId, LineNum, Direction, Date, "1".equals(Url.getQueryParameter("pre")));
+    }
+
+    // /switch?trip&stop&current&date
+    private void OpenSwitchLink(Uri Url) {
+        String TripId = Url.getQueryParameter("trip");
+        String StopId = Url.getQueryParameter("stop");
+        BusStops Stop = StopId != null ? busStops.get(StopId) : null;
+        // The id ends up in SQL queries
+        if (Stop == null || !ShareLinks.IsValidId(TripId)) {
+            return;
+        }
+        // The screen needs a run through the stop
+        BusLine Line = BusLine.BusLinesByLineId(TripId, false, null, this);
+        if (Line == null || Line.getStops() == null) {
+            return;
+        }
+        boolean StopOnLine = false;
+        for (LineInfoTravelTime LineStop : Line.getStops()) {
+            if (StopId.equals(LineStop.getStopId())) {
+                StopOnLine = true;
+                break;
+            }
+        }
+        if (!StopOnLine) {
+            return;
+        }
+
+        // A platform of the same stop, else the one of the run
+        String CurrentStopId = Url.getQueryParameter("current");
+        BusStops Current = CurrentStopId != null ? busStops.get(CurrentStopId) : null;
+        if (Current == null || Current.getPlace() != Stop.getPlace()) {
+            CurrentStopId = StopId;
+        }
+
+        // null: the run of today (live)
+        String Date = Url.getQueryParameter("date");
+        if (!ShareLinks.IsValidDate(Date) || Date.equals(Today())) {
+            Date = null;
+        }
+        OpenSwitchActivity(TripId, StopId, CurrentStopId, Date);
+    }
+
+
+    // ---- Route planner ----
+
+    private boolean HasLocationPermission() {
+        return ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED || ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    // "My location" as a planner place, null without location permission
+    @Nullable
+    public PlannerPlace MyLocationPlace() {
+        return HasLocationPermission() ? PlannerPlace.MyLocation(getString(R.string.RoutePlannerMyLocation)) : null;
+    }
+
+    /**
+     * Opens the route planner (entry points: main screen button, stop sheet, bus tracking, map
+     * point). Back (or the back button of the planner bar) returns to the screen it was opened from.
+     */
+    public void OpenRoutePlanner(@Nullable PlannerPlace From, @Nullable PlannerPlace To) {
+        if (searchView != null && searchView.isShowing()) {
+            searchView.hide();
+        }
+        if (PlannerState == null) {
+            AddBackStack();
+        }
+        PlannerState = new RoutePlannerState(From, To);
+        PlannerMap = null;
+        MapPickForFrom = null;
+
+        if (BusMarker != null) {
+            if (MarkerAnimator != null) {
+                MarkerAnimator.cancel();
+            }
+            BusMarker.remove();
+            BusMarker = null;
+        }
+
+        ApplyPlannerUi();
+        ShowBottomSheetRoutePlanner();
+        MarkerRenderer();
+        UpdateBackCallback();
+
+        // Ask for the missing place right away
+        if (From == null || To == null) {
+            final boolean ForFrom = From == null;
+            findViewById(R.id.RoutePlannerBar).postDelayed(() -> {
+                if (PlannerState != null && (ForFrom ? PlannerState.getFrom() : PlannerState.getTo()) == null) {
+                    OpenPlacePicker(ForFrom);
+                }
+            }, 300);
+        }
+    }
+
+    // The back button of the planner bar: back to the screen the planner was opened from
+    private void CloseRoutePlanner() {
+        if (PlannerState == null) {
+            return;
+        }
+        if (searchView.isShowing()) {
+            searchView.hide();
+        }
+        if (backStack.isEmpty()) {
+            LeavePlannerMode();
+            ShowBottomSheetNoSelection();
+            MarkerRenderer();
+            UpdateBackCallback();
+            return;
+        }
+        RestorePrevState();
+    }
+
+    // Another screen replaces the planner (its state is in the back stack already)
+    private void LeavePlannerMode() {
+        if (PlannerState == null) {
+            return;
+        }
+        PlannerState = null;
+        PlannerMap = null;
+        PickerForFrom = null;
+        MapPickForFrom = null;
+        if (searchView != null && searchView.isShowing()) {
+            searchView.hide();
+        }
+        ApplyPlannerUi();
+    }
+
+    private void ApplyPlannerUi() {
+        boolean Active = PlannerState != null;
+        findViewById(R.id.RoutePlannerBar).setVisibility(Active ? View.VISIBLE : View.GONE);
+        // Invisible, not gone: the search view (the place picker) animates from its position
+        findViewById(R.id.search_bar).setVisibility(Active ? View.INVISIBLE : View.VISIBLE);
+        findViewById(R.id.AllBusVisibilityToggle).setVisibility(Active ? View.GONE : View.VISIBLE);
+        findViewById(R.id.RoutePlannerButton).setVisibility(Active ? View.GONE : View.VISIBLE);
+        UpdatePlannerBar();
+        UpdateSheetExpandedOffset();
+    }
+
+    private void UpdatePlannerBar() {
+        if (PlannerState == null) {
+            return;
+        }
+        TextView From = findViewById(R.id.RoutePlannerFrom);
+        TextView To = findViewById(R.id.RoutePlannerTo);
+        boolean PickingFrom = MapPickForFrom != null && MapPickForFrom;
+        boolean PickingTo = MapPickForFrom != null && !MapPickForFrom;
+        // The field being chosen on the map is empty with "Choose on map" in it
+        From.setText(PlannerState.getFrom() != null && !PickingFrom ? PlannerState.getFrom().getLabel() : "");
+        To.setText(PlannerState.getTo() != null && !PickingTo ? PlannerState.getTo().getLabel() : "");
+        From.setHint(PickingFrom ? R.string.RoutePlannerPickOnMap : R.string.RoutePlannerFromHint);
+        To.setHint(PickingTo ? R.string.RoutePlannerPickOnMap : R.string.RoutePlannerToHint);
+        findViewById(R.id.RoutePlannerMapPickHint).setVisibility(MapPickForFrom != null ? View.VISIBLE : View.GONE);
+    }
+
+    // Phone layout: the expanded sheet stops below the planner bar instead of covering it
+    private void UpdateSheetExpandedOffset() {
+        if (bottomSheetBehavior == null || IsFixedPanel()) {
+            return;
+        }
+        int Offset = 0;
+        View Bar = findViewById(R.id.RoutePlannerBar);
+        if (PlannerState != null && CurrentLayoutMode == LayoutMode.Phone && Bar.getHeight() > 0) {
+            View Coordinator = findViewById(R.id.coordinatorLayout);
+            int dp4 = Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 4, getResources().getDisplayMetrics()));
+            Offset = Math.max(0, Bar.getBottom() + dp4 - Coordinator.getTop());
+        }
+        if (bottomSheetBehavior.getExpandedOffset() != Offset) {
+            bottomSheetBehavior.setExpandedOffset(Offset);
+            SetBottomsheetParamsAfterLayout();
+        }
+    }
+
+    // Top padding of the map: below the search bar, or below the planner bar
+    private int MapTop() {
+        int dp20 = Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 20, getResources().getDisplayMetrics()));
+        View Bar = findViewById(R.id.RoutePlannerBar);
+        if (PlannerState != null && Bar.getHeight() > 0) {
+            return Bar.getBottom() + dp20 / 2;
+        }
+        return (dp20 * 4) + MapTopPadding;
+    }
+
+    // Header height visible in the collapsed sheet (margin under the drag handle + time row)
+    private static final int PLANNER_SHEET_HEADER_DP = 96;
+
+    // Bus tracking: margin under the drag handle (18) + the route and share buttons in a column (94)
+    private static final int TRACK_SHEET_HEADER_DP = 112;
+
+    private void ShowBottomSheetRoutePlanner() {
+        BottomSheetSetNormalParams(PLANNER_SHEET_HEADER_DP);
+        try {
+            getSupportFragmentManager().beginTransaction()
+                    .replace(R.id.fragmentContainerView2, BottomSheetRoutePlannerFragment.newInstance())
+                    .commit();
+        } catch (Exception ignored) {
+            OnStartFragmentError = true;
+        }
+    }
+
+    // Back from the planner to "nothing selected" (it was opened before the GPS found a stop)
+    private void ShowBottomSheetNoSelection() {
+        BottomSheetSetNormalParams(65);
+        try {
+            getSupportFragmentManager().beginTransaction()
+                    .replace(R.id.fragmentContainerView2, InfoFragment.newInstance(getString(R.string.GPSHint), -1))
+                    .commit();
+        } catch (Exception ignored) {
+        }
+        GetClosestStop();
+    }
+
+    private void RefreshPlannerSheet() {
+        Fragment Current = getSupportFragmentManager().findFragmentById(R.id.fragmentContainerView2);
+        if (Current instanceof BottomSheetRoutePlannerFragment) {
+            ((BottomSheetRoutePlannerFragment) Current).Refresh();
+        } else if (PlannerState != null) {
+            ShowBottomSheetRoutePlanner();
+        }
+    }
+
+    @Nullable
+    public RoutePlannerState GetPlannerState() {
+        return PlannerState;
+    }
+
+    public void SetPlannerTime(boolean ArriveBy, @Nullable String Date, @Nullable String Time) {
+        if (PlannerState != null) {
+            PlannerState.setTime(ArriveBy, Date, Time);
+        }
+    }
+
+    // The option the user has chosen (Journey.Ref): kept from now on, see RoutePlannerState
+    public void SetPlannerSelectedRef(@Nullable String Ref) {
+        if (PlannerState != null) {
+            PlannerState.setSelectedRef(Ref);
+        }
+    }
+
+    // The selected option on the map (null: nothing to show)
+    public void SetPlannerMap(@Nullable PlannerData.MapData Data, boolean Zoom) {
+        if (PlannerState == null) {
+            return;
+        }
+        PlannerMap = Data;
+        MarkerRenderer();
+        if (Zoom && Data != null) {
+            ZoomToPlannerMap(Data);
+        }
+    }
+
+    private int ResolveColor(int Attr) {
+        TypedValue Value = new TypedValue();
+        getTheme().resolveAttribute(Attr, Value, true);
+        return Value.resourceId != 0 ? ContextCompat.getColor(this, Value.resourceId) : Value.data;
+    }
+
+    private void RenderPlannerMap() {
+        PlannerData.MapData Data = PlannerMap;
+        if (Data == null) {
+            return;
+        }
+
+        int BusColor = ResolveColor(androidx.appcompat.R.attr.colorPrimary);
+        int WalkColor = ResolveColor(com.google.android.material.R.attr.colorOnSurfaceVariant);
+        float Density = getResources().getDisplayMetrics().density;
+
+        for (List<LatLng> Line : Data.BusLines) {
+            googleMap.addPolyline(new PolylineOptions().addAll(Line).width(5 * Density).color(BusColor).geodesic(true));
+        }
+        List<PatternItem> Dotted = Arrays.asList(new Dot(), new Gap(6 * Density));
+        for (List<LatLng> Line : Data.WalkLines) {
+            googleMap.addPolyline(new PolylineOptions().addAll(Line).width(4 * Density).color(WalkColor).pattern(Dotted));
+        }
+
+        BitmapDescriptor StopIcon = BitmapDescriptorFactory.fromBitmap(HelperProvider.getBitmap(HelperProvider.Bitmaps.MapStopSelected));
+        for (int i = 0; i < Data.StopIds.size(); i++) {
+            Marker Stop = googleMap.addMarker(new MarkerOptions().position(Data.StopPositions.get(i)).icon(StopIcon));
+            if (Stop != null) {
+                Stop.setTag(new MarkerDescriptor(MarkerDescriptor.Types.Stop, Data.StopIds.get(i)));
+            }
+        }
+
+        // The pin of a long press on the map, for the start / destination point too
+        BitmapDescriptor Pin = BitmapDescriptorFactory.fromBitmap(HelperProvider.getBitmap(HelperProvider.Bitmaps.LocationPin));
+        if (Data.FromPoint != null) {
+            Marker From = googleMap.addMarker(new MarkerOptions().position(Data.FromPoint).icon(Pin));
+            if (From != null) {
+                From.setTag(new MarkerDescriptor(MarkerDescriptor.Types.PinPoint, "-1"));
+                From.setZIndex(Float.MAX_VALUE - 1);
+            }
+        }
+        if (Data.ToPoint != null) {
+            Marker To = googleMap.addMarker(new MarkerOptions().position(Data.ToPoint).icon(Pin));
+            if (To != null) {
+                To.setTag(new MarkerDescriptor(MarkerDescriptor.Types.PinPoint, "-1"));
+                To.setZIndex(Float.MAX_VALUE - 1);
+            }
+        }
+
+        // Live position of the buses of the option (click: bus tracking)
+        for (PlannerData.BusMarker Bus : Data.Buses) {
+            Marker BusMarkerOnMap = googleMap.addMarker(new MarkerOptions().position(Bus.Position).icon(BitmapDescriptorFactory.fromBitmap(HelperProvider.GetBusBitmap(Bus.TripId, Bus.LineName, this))));
+            if (BusMarkerOnMap != null) {
+                BusMarkerOnMap.setTag(new MarkerDescriptor(MarkerDescriptor.Types.Bus, Bus.TripId));
+                BusMarkerOnMap.setZIndex(Float.MAX_VALUE);
+            }
+        }
+    }
+
+    private void ZoomToPlannerMap(PlannerData.MapData Data) {
+        if (!IsMapInitialized) {
+            return;
+        }
+        LatLngBounds.Builder Bounds = LatLngBounds.builder();
+        int Count = 0;
+        for (List<LatLng> Line : Data.BusLines) {
+            for (LatLng Point : Line) {
+                Bounds.include(Point);
+                Count++;
+            }
+        }
+        for (List<LatLng> Line : Data.WalkLines) {
+            for (LatLng Point : Line) {
+                Bounds.include(Point);
+                Count++;
+            }
+        }
+        if (Count == 0) {
+            return;
+        }
+        try {
+            int dp48 = Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 48, getResources().getDisplayMetrics()));
+            googleMap.animateCamera(CameraUpdateFactory.newLatLngBounds(Bounds.build(), dp48));
+        } catch (Exception ignored) {
+            // The map is not laid out yet
+        }
+    }
+
+    // The search view as the place picker of the planner
+    private void OpenPlacePicker(boolean ForFrom) {
+        if (PlannerState == null || searchView == null || searchView.isShowing()) {
+            return;
+        }
+        EndMapPick();
+        PickerForFrom = ForFrom;
+        searchView.setHint(ForFrom ? R.string.RoutePlannerFromHint : R.string.RoutePlannerToHint);
+        searchView.getEditText().setText("");
+        searchView.show();
+    }
+
+    private void OnPlannerPlacePicked(SearchResult Picked, boolean ForFrom) {
+        if (PlannerState == null) {
+            return;
+        }
+
+        PlannerPlace Place = null;
+        switch (Picked.getType()) {
+            case PickOnMap:
+                StartMapPick(ForFrom);
+                return;
+            case MyLocation:
+                if (!HasLocationPermission()) {
+                    ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, 1);
+                }
+                Place = PlannerPlace.MyLocation(getString(R.string.RoutePlannerMyLocation));
+                break;
+            case Stop:
+                BusPlaces BusPlace = (BusPlaces) Picked.getData();
+                Place = PlannerPlace.OfStop(BusPlace.getId(), BusPlace.getName());
+                break;
+            case FavPlace:
+                UserDatabase.FavoritePlace Favorite = (UserDatabase.FavoritePlace) Picked.getData();
+                Place = PlannerPlace.OfPoint(Favorite.Latitude, Favorite.Longitude, Favorite.Label);
+                break;
+            case Address:
+                AddressSearch.AddressResult Found = (AddressSearch.AddressResult) Picked.getData();
+                Place = PlannerPlace.OfPoint(Found.Latitude, Found.Longitude, Found.Label());
+                break;
+            case FavStop:
+                // A favorite is a platform: plan from / to the whole stop
+                BusStops Stop = busStops.get((String) Picked.getData());
+                BusPlaces StopPlace = Stop != null ? busPlaces.get(Stop.getPlace()) : null;
+                if (StopPlace != null) {
+                    Place = PlannerPlace.OfStop(StopPlace.getId(), StopPlace.getName());
+                }
+                break;
+            default:
+                break;
+        }
+        if (Place == null) {
+            return;
+        }
+
+        if (ForFrom) {
+            PlannerState.setFrom(Place);
+        } else {
+            PlannerState.setTo(Place);
+        }
+        UpdatePlannerBar();
+        RefreshPlannerSheet();
+    }
+
+    // Long press on the map while the planner is open
+    private void ShowPlannerPointDialog(LatLng latLng) {
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.RoutePlannerMapPoint)
+                .setItems(new CharSequence[]{getString(R.string.RoutePlannerFromHere), getString(R.string.RoutePlannerToHere)}, (dialog, which) -> SetPlannerPoint(latLng, which == 0))
+                .show();
+    }
+
+    private void SetPlannerPoint(LatLng latLng, boolean ForFrom) {
+        if (PlannerState == null) {
+            return;
+        }
+        final PlannerPlace Point = PlannerPlace.OfPoint(latLng.latitude, latLng.longitude, getString(R.string.RoutePlannerMapPoint));
+        if (ForFrom) {
+            PlannerState.setFrom(Point);
+        } else {
+            PlannerState.setTo(Point);
+        }
+        UpdatePlannerBar();
+        RefreshPlannerSheet();
+
+        // The address as the name of the point (network, so in the background)
+        new Thread(() -> {
+            String Address = getAddressFromLatLng(latLng);
+            runOnUiThread(() -> {
+                if (PlannerState == null || Address == null || Address.trim().isEmpty() || Address.equals(latLng.latitude + ", " + latLng.longitude)) {
+                    return;
+                }
+                if (ForFrom && PlannerState.getFrom() == Point) {
+                    PlannerState.RelabelFrom(Point.WithLabel(Address.trim()));
+                } else if (!ForFrom && PlannerState.getTo() == Point) {
+                    PlannerState.RelabelTo(Point.WithLabel(Address.trim()));
+                }
+                UpdatePlannerBar();
+            });
+        }).start();
+    }
+
+    // "Choose on map" of the place picker: the map shows every stop, a tap on one of them picks
+    // the stop, a tap (or long press) anywhere else the point. Back or the cancel button of the
+    // planner bar ends it without a change.
+    private void StartMapPick(boolean ForFrom) {
+        if (PlannerState == null) {
+            return;
+        }
+        int State = bottomSheetBehavior.getState();
+        MapPickSheetState = State == BottomSheetBehavior.STATE_COLLAPSED || State == BottomSheetBehavior.STATE_EXPANDED ? State : BottomSheetBehavior.STATE_HALF_EXPANDED;
+        MapPickForFrom = ForFrom;
+        UpdatePlannerBar();
+        // Out of the way of the map
+        SetSheetState(BottomSheetBehavior.STATE_COLLAPSED);
+        MarkerRenderer();
+        UpdateBackCallback();
+    }
+
+    // Leaves the map pick (if it is on), the sheet stays as it is
+    private void EndMapPick() {
+        if (MapPickForFrom == null) {
+            return;
+        }
+        MapPickForFrom = null;
+        UpdatePlannerBar();
+        MarkerRenderer();
+        UpdateBackCallback();
+    }
+
+    private void CancelMapPick() {
+        if (MapPickForFrom == null) {
+            return;
+        }
+        EndMapPick();
+        SetSheetState(MapPickSheetState);
+    }
+
+    private void OnMapClickListener(LatLng latLng) {
+        if (PlannerState != null && MapPickForFrom != null) {
+            OnMapPickPoint(latLng);
+        }
+    }
+
+    private void OnMapPickPoint(LatLng latLng) {
+        if (PlannerState == null || MapPickForFrom == null) {
+            return;
+        }
+        boolean ForFrom = MapPickForFrom;
+        EndMapPick();
+        SetPlannerPoint(latLng, ForFrom);
+        SetSheetState(BottomSheetBehavior.STATE_HALF_EXPANDED);
+    }
+
+    private void OnMapPickMarkerClick(Marker marker, MarkerDescriptor Md) {
+        if (PlannerState == null || MapPickForFrom == null) {
+            return;
+        }
+        BusPlaces Picked = null;
+        if (Md.getType() == MarkerDescriptor.Types.Place) {
+            try {
+                Picked = busPlaces.get(Integer.parseInt(Md.getId()));
+            } catch (NumberFormatException ignored) {
+            }
+        } else if (Md.getType() == MarkerDescriptor.Types.Stop) {
+            // A platform: the whole stop, like a favorite stop in the picker
+            BusStops Stop = busStops.get(Md.getId());
+            Picked = Stop != null ? busPlaces.get(Stop.getPlace()) : null;
+        }
+        if (Picked == null) {
+            // Not a stop: the point under it
+            OnMapPickPoint(marker.getPosition());
+            return;
+        }
+
+        boolean ForFrom = MapPickForFrom;
+        EndMapPick();
+        PlannerPlace Place = PlannerPlace.OfStop(Picked.getId(), Picked.getName());
+        if (ForFrom) {
+            PlannerState.setFrom(Place);
+        } else {
+            PlannerState.setTo(Place);
+        }
+        UpdatePlannerBar();
+        RefreshPlannerSheet();
+        SetSheetState(BottomSheetBehavior.STATE_HALF_EXPANDED);
+    }
+
+    // Every stop for the map pick, the same markers as the main map without a selection
+    private void RenderMapPickStops() {
+        BitmapDescriptor PlaceIcon = BitmapDescriptorFactory.fromBitmap(HelperProvider.getBitmap(smallMarkerMode ? HelperProvider.Bitmaps.MapSmallPlace : HelperProvider.Bitmaps.MapPlace));
+        for (BusPlaces busPlace : busPlaces.values()) {
+            Marker marker = googleMap.addMarker(new MarkerOptions().position(new LatLng(busPlace.getGpsLatitude(), busPlace.getGpsLongitude())).icon(PlaceIcon));
+            if (marker != null) {
+                marker.setTag(new MarkerDescriptor(MarkerDescriptor.Types.Place, Integer.toString(busPlace.getId())));
+                PlaceMarkers.add(marker);
+            }
+        }
+    }
 
     // ---- Large screen layout ----
 
@@ -2164,7 +3255,11 @@ public class MainActivity extends AppCompatActivity {
                 bottomSheetBehavior.setState(BottomSheetBehavior.STATE_HALF_EXPANDED);
                 break;
             case TrackBus:
-                BottomSheetSetNormalParams(90);
+                BottomSheetSetNormalParams(TRACK_SHEET_HEADER_DP);
+                bottomSheetBehavior.setState(BottomSheetBehavior.STATE_HALF_EXPANDED);
+                break;
+            case RoutePlanner:
+                BottomSheetSetNormalParams(PLANNER_SHEET_HEADER_DP);
                 bottomSheetBehavior.setState(BottomSheetBehavior.STATE_HALF_EXPANDED);
                 break;
             default:
@@ -2259,6 +3354,22 @@ public class MainActivity extends AppCompatActivity {
 
         searchBarContainer.setLayoutParams(barParams);
         coordinator.setLayoutParams(sheetParams);
+
+        // The route planner bar takes the place of the search bar
+        View plannerBar = findViewById(R.id.RoutePlannerBar);
+        ConstraintLayout.LayoutParams plannerParams = (ConstraintLayout.LayoutParams) plannerBar.getLayoutParams();
+        int dp12 = Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 12, getResources().getDisplayMetrics()));
+        plannerParams.topMargin = MapTopPadding + dp12 / 2;
+        if (CurrentLayoutMode == LayoutMode.SidePanel) {
+            plannerParams.width = barParams.width - 2 * dp12;
+            plannerParams.startToStart = ConstraintLayout.LayoutParams.UNSET;
+        } else {
+            plannerParams.width = 0;
+            plannerParams.startToStart = ConstraintLayout.LayoutParams.PARENT_ID;
+        }
+        plannerParams.endToEnd = ConstraintLayout.LayoutParams.PARENT_ID;
+        plannerBar.setLayoutParams(plannerParams);
+        UpdateSheetExpandedOffset();
     }
 
     public void SetBottomsheetParams() {
@@ -2283,7 +3394,7 @@ public class MainActivity extends AppCompatActivity {
         ViewGroup.LayoutParams params = fragmentView.getLayoutParams();
         ConstraintLayout.LayoutParams params2 = (ConstraintLayout.LayoutParams) ScheduleButton.getLayoutParams();
 
-        int mapTop = (dp20 * 4) + MapTopPadding;
+        int mapTop = MapTop();
         int[] fold = IsFixedPanel() ? GetFoldPosition() : null;
 
         if (fold != null) {
@@ -2310,7 +3421,7 @@ public class MainActivity extends AppCompatActivity {
             }
 
         } else if (newState == BottomSheetBehavior.STATE_EXPANDED) {
-            params.height = bottomSheet.getHeight() - BottomInset;
+            params.height = bottomSheet.getHeight() - BottomInset - bottomSheetBehavior.getExpandedOffset();
 
             if (IsSheetBesideMap()) {
                 SetMapPadding(mapTop, BottomInset);

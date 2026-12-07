@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Toolbar of SwitchActivity -->
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <item
+        android:id="@+id/SwitchShareButton"
+        android:icon="@drawable/ic_share"
+        android:title="@string/Share"
+        app:iconTint="?attr/colorPrimary"
+        app:showAsAction="always" />
+</menu>

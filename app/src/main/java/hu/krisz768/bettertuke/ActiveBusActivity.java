@@ -144,6 +144,12 @@ public class ActiveBusActivity extends AppCompatActivity {
                     .replace(R.id.ActiveBusFragmentContainer, BusTypeListFragment.newInstance(Data))
                     .commitNow();
 
+            if (OpenDirectly && FindBusType(OpenBusType) == null) {
+                // E.g. a link of a type with no active buses now: the list only
+                OpenBusType = "";
+                OpenDirectly = false;
+            }
+
             if (OpenDirectly) {
                 ShowRoutes(OpenBusType, false);
 
@@ -256,6 +262,8 @@ public class ActiveBusActivity extends AppCompatActivity {
         BusTypeListFragment typeList = GetTypeList();
         if (typeList != null) {
             typeList.SetSelectedType(Panes.IsMultiPane() && !OpenBusType.isEmpty() ? OpenBusType : null);
+            // Only the share button of the shown type when the two are side by side
+            typeList.SetShareShown(!Panes.IsMultiPane() || OpenBusType.isEmpty());
         }
     }
 
@@ -270,6 +278,12 @@ public class ActiveBusActivity extends AppCompatActivity {
         returnIntent.putExtra("BusType",OpenBusType);
         setResult(Activity.RESULT_OK,returnIntent);
         finish();
+    }
+
+    // The share buttons: the list of the types (Type null) or the buses of a type
+    public void Share(String Type) {
+        String Title = Type == null ? getString(R.string.ActiveBuses) : getString(R.string.ActiveBuses) + ": " + Type;
+        ShareLinks.Share(this, Title, ShareLinks.Active(Type));
     }
 
     public void OnReloadInit() {

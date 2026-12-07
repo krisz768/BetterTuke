@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
+import android.net.Uri;
 import android.util.Log;
 
 import androidx.core.content.pm.ShortcutInfoCompat;
@@ -11,8 +12,11 @@ import androidx.core.content.pm.ShortcutManagerCompat;
 import androidx.core.graphics.drawable.IconCompat;
 
 import java.io.File;
+import java.io.Serializable;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 
 import hu.krisz768.bettertuke.HelperProvider;
 import hu.krisz768.bettertuke.R;
@@ -96,7 +100,9 @@ public class UserDatabase {
 
     public enum FavoriteType {
         Stop,
-        Line
+        Line,
+        // A point of the map, for the route planner (see the FavoritePlace methods)
+        Place
     }
 
     private int TypeToInt(FavoriteType favoriteType) {
@@ -105,8 +111,103 @@ public class UserDatabase {
                 return 0;
             case Stop:
                 return 1;
+            case Place:
+                return 2;
         }
         return -1;
+    }
+
+    // ---- Favorite places: points of the map to plan a route to ----
+    // Data: "lat,lon|name", the position with 6 decimals identifies the place
+
+    public static final class FavoritePlace implements Serializable {
+        public final int Id;
+        public final double Latitude;
+        public final double Longitude;
+        public final String Label;
+
+        FavoritePlace(int Id, double Latitude, double Longitude, String Label) {
+            this.Id = Id;
+            this.Latitude = Latitude;
+            this.Longitude = Longitude;
+            this.Label = Label;
+        }
+
+        // Opens the route planner to the place (through the splash screen, like a geo: link)
+        public Intent RouteIntent(Context Ctx) {
+            Intent intent = new Intent(Ctx, SplashActivity.class);
+            intent.setAction(Intent.ACTION_VIEW);
+            intent.setData(Uri.parse("geo:0,0?q=" + PlaceKey(Latitude, Longitude) + "(" + Uri.encode(Label) + ")"));
+            return intent;
+        }
+
+        public String ShortcutId() {
+            return "Place" + PlaceKey(Latitude, Longitude);
+        }
+    }
+
+    private static String PlaceKey(double Lat, double Lon) {
+        return String.format(Locale.US, "%.6f,%.6f", Lat, Lon);
+    }
+
+    public boolean IsFavoritePlace(double Lat, double Lon) {
+        try {
+            Cursor cursor = Sld.rawQuery("SELECT count(Id) FROM Favorites WHERE Type = " + TypeToInt(FavoriteType.Place) + " AND Data LIKE ?;", new String[]{PlaceKey(Lat, Lon) + "|%"});
+            int count = 0;
+            if (cursor.moveToNext()) {
+                count = cursor.getInt(0);
+            }
+            cursor.close();
+            return count > 0;
+        } catch (Exception e) {
+            log(e.toString());
+            return false;
+        }
+    }
+
+    public void AddFavoritePlace(double Lat, double Lon, String Label) {
+        if (IsFavoritePlace(Lat, Lon)) {
+            return;
+        }
+        FavoritePlace Place = new FavoritePlace(-1, Lat, Lon, Label);
+        try {
+            Sld.execSQL("INSERT INTO Favorites (Type, Data) VALUES (" + TypeToInt(FavoriteType.Place) + ", ?);", new Object[]{PlaceKey(Lat, Lon) + "|" + Label});
+        } catch (Exception e) {
+            log(e.toString());
+            return;
+        }
+        // Like the other favorites: a shortcut of the app icon, which can be put on the home screen
+        ShortcutInfoCompat shortcut = new ShortcutInfoCompat.Builder(Ctx, Place.ShortcutId())
+                .setShortLabel(Label)
+                .setLongLabel(Ctx.getString(R.string.PlaceShortcutLongLabel, Label))
+                .setIcon(IconCompat.createWithBitmap(HelperProvider.getBitmap(HelperProvider.Bitmaps.LocationPin)))
+                .setIntent(Place.RouteIntent(Ctx))
+                .build();
+        ShortcutManagerCompat.pushDynamicShortcut(Ctx, shortcut);
+    }
+
+    public void DeleteFavoritePlace(double Lat, double Lon) {
+        try {
+            Sld.execSQL("DELETE FROM Favorites WHERE Type = " + TypeToInt(FavoriteType.Place) + " AND Data LIKE ?;", new Object[]{PlaceKey(Lat, Lon) + "|%"});
+            ShortcutManagerCompat.removeDynamicShortcuts(Ctx, Collections.singletonList(new FavoritePlace(-1, Lat, Lon, "").ShortcutId()));
+        } catch (Exception e) {
+            log(e.toString());
+        }
+    }
+
+    public List<FavoritePlace> GetFavoritePlaces() {
+        List<FavoritePlace> Places = new ArrayList<>();
+        for (Favorite F : GetFavorites(FavoriteType.Place)) {
+            try {
+                String Data = F.getData();
+                int Bar = Data.indexOf('|');
+                String[] Position = Data.substring(0, Bar).split(",");
+                Places.add(new FavoritePlace(F.getId(), Double.parseDouble(Position[0]), Double.parseDouble(Position[1]), Data.substring(Bar + 1)));
+            } catch (Exception e) {
+                log(e.toString());
+            }
+        }
+        return Places;
     }
 
     public Favorite[] GetFavorites (FavoriteType favoriteType) {
